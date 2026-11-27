@@ -26,6 +26,8 @@ a{color:var(--blue)}
 .top{background:#1240e0;color:#fff;padding:calc(12px + env(safe-area-inset-top)) max(5vw,16px) 12px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .top h1{font-size:24px;margin:0;font-weight:700}
 .top span{font-size:13px;opacity:.85}
+.brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.top .syncpill{font-size:12px;font-weight:600;opacity:1;background:rgb(255 255 255/.2);padding:3px 10px;border-radius:99px;white-space:nowrap}
 .note{background:var(--pale);padding:8px max(5vw,16px);font-size:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .note[hidden]{display:none}
 main{max-width:1100px;margin:0 auto}
@@ -111,7 +113,7 @@ body.locked main,body.locked .tabs,body.locked .note{display:none}
 </style>
 </head>
 <body>
-<header class="top"><h1>Akiba</h1><span>Every shilling has its place <span id="sync"></span></span></header>
+<header class="top"><div class="brand"><h1>Akiba</h1><span>Every shilling has its place</span></div><span id="sync" class="syncpill" hidden></span></header>
 <div id="gate" hidden></div>
 <div class="note" id="note" hidden><span>You're looking at sample data.</span><button class="btn" data-act="clearsample">Remove sample data</button></div>
 <main id="app"></main>
@@ -179,7 +181,7 @@ async function freshSession(){if(!session)return null;if((session.expires_at||0)
   try{const j=await api('/auth/v1/token?grant_type=refresh_token',{method:'POST',auth:false,body:{refresh_token:session.refresh_token}});setSession(j);return session}
   catch(e){if(e instanceof TypeError)return session;session=null;saveSession();return null}}
 function syncText(){return({synced:'Everything is synced',saving:'Saving to your account…',pending:'Saving to your account…',offline:'Offline. Changes will sync when you reconnect.',error:'Could not sync: '+syncMsg,conflict:'Waiting for you to choose a version'}[syncSt]||'Not synced yet')+(meta.syncedAt?' · last synced '+new Date(meta.syncedAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')}
-function setSync(st,m=''){syncSt=st;syncMsg=m;const el=$('#sync');if(el)el.textContent=session&&st?{synced:'· Synced',saving:'· Saving…',pending:'· Saving…',offline:'· Offline',error:'· Not synced',conflict:'· Check sync'}[st]:'';const l=$('#syncline');if(l)l.textContent=syncText()}
+function setSync(st,m=''){syncSt=st;syncMsg=m;const el=$('#sync');if(el){const show=session&&['offline','error','conflict'].includes(st);el.hidden=!show;el.textContent=show?{offline:'Offline',error:'Not synced',conflict:'Check sync'}[st]:''};const l=$('#syncline');if(l)l.textContent=syncText()}
 function markDirty(){if(!meta.userId)return;meta.dirty=true;saveMeta();setSync('pending');clearTimeout(pushT);pushT=setTimeout(()=>push(),1500)}
 const pullRemote=async()=>(await api('/rest/v1/akiba_state?select=data,updated_at&user_id=eq.'+encodeURIComponent(meta.userId)))[0]||null;
 const fail=e=>{setSync(e instanceof TypeError?'offline':'error',nice(e));if(e.code==='signed_out')showGate('signin','Your session ended. Please sign in again.')};

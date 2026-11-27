@@ -93,12 +93,25 @@ label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:12px 
 .legend div{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:14px}
 .legend b{width:12px;height:12px;border-radius:3px}
 summary{cursor:pointer}
+#gate{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto}
+#gate[hidden]{display:none}
+.gbox{max-width:400px;margin:0 auto;padding:calc(48px + env(safe-area-inset-top)) 20px 40px}
+.logo{width:64px;height:64px;border-radius:16px;background:#1240e0;color:#fff;font:700 36px "Space Grotesk",sans-serif;display:grid;place-items:center}
+.gbox h1{font-size:34px;margin:16px 0 0}
+.sub{font-size:18px;margin:4px 0 8px;color:var(--mut)}
+.wide{width:100%;margin-top:16px}
+.pin{font-size:28px;letter-spacing:.5em;text-align:center}
+.glinks{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:16px}
+.lnk{background:none;border:0;color:var(--blue);font:600 15px Inter,sans-serif;min-height:44px;cursor:pointer;padding:0}
+.gmsg{color:var(--out);min-height:1.5em;font-weight:600}.gmsg.ok{color:var(--in)}
+body.locked main,body.locked .tabs,body.locked .note{display:none}
 @media(prefers-reduced-motion:no-preference){.bar i{transition:width .5s ease}}
 @media(max-width:600px){th,td{padding:8px 5px;font-size:13px}}
 </style>
 </head>
 <body>
-<header class="top"><h1>Akiba</h1><span>Savings & spending · stays on this phone</span></header>
+<header class="top"><h1>Akiba</h1><span>Savings &amp; spending <span id="sync"></span></span></header>
+<div id="gate" hidden></div>
 <div class="note" id="note" hidden><span>You're looking at sample data.</span><button class="btn" data-act="clearsample">Remove sample data</button></div>
 <main id="app"></main>
 <nav class="tabs" aria-label="Sections">
@@ -141,7 +154,117 @@ const fresh=()=>({v:1,owner:'me',name:'',startBal:0,lastBackup:null,
 let S,canStore=true;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){canStore=false}
 if(!S||!S.v)S=fresh();
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));canStore=true}catch(e){canStore=false}};
+const save=()=>{S.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S));canStore=true}catch(e){canStore=false}markDirty()};
+
+/* ---------- account, sync and lock ---------- */
+const SB={url:'https://jicwgvqjphmsemygqegk.supabase.co',key:'sb_publishable_2EyyxmZHPjqqEih8hSLu0w_U0OEu58n'};
+const SITE=location.origin+location.pathname;
+const rd=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const wr=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let session=rd('akiba.session',null),meta=rd('akiba.meta',{}),lock=rd('akiba.lock',{}),syncSt='',syncMsg='',hiddenAt=0,gEmail='',wantNewPin=false,pushT,syncing=false;
+const saveMeta=()=>wr('akiba.meta',meta),saveLock=()=>wr('akiba.lock',lock),saveSession=()=>wr('akiba.session',session);
+const persistLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+function normalize(d){const f=fresh();d=d&&typeof d==='object'?d:{};return{...f,...d,cats:{expense:d.cats?.expense||f.cats.expense,income:d.cats?.income||f.cats.income},tx:Array.isArray(d.tx)?d.tx:[],goals:Array.isArray(d.goals)?d.goals:[]}}
+S=normalize(S);
+const nice=e=>e instanceof TypeError?'No internet connection. Try again when you are online.':({invalid_credentials:'Wrong email or password.',email_not_confirmed:'Confirm your email first. Check your inbox for the link.',user_already_exists:'An account with this email already exists. Sign in instead.',weak_password:'Choose a stronger password, at least 8 characters.',over_email_send_rate_limit:'Too many emails sent. Wait a few minutes and try again.',signed_out:'Please sign in again.'}[e.code]||e.message);
+async function api(path,o={}){const h={apikey:SB.key,'Content-Type':'application/json',...(o.headers||{})};
+  if(o.auth!==false){const ss=await freshSession();if(!ss){const e=new Error('Please sign in again');e.code='signed_out';throw e}h.Authorization='Bearer '+ss.access_token}
+  const r=await fetch(SB.url+path,{method:o.method||'GET',headers:h,body:o.body?JSON.stringify(o.body):undefined});
+  const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch(e){}
+  if(!r.ok){const e=new Error(j?.msg||j?.error_description||j?.message||j?.error||'Something went wrong ('+r.status+')');e.code=j?.error_code||j?.code;e.status=r.status;throw e}return j}
+function setSession(j){session={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||Math.floor(Date.now()/1000)+(+j.expires_in||3600),user:{id:j.user?.id||session?.user?.id,email:j.user?.email||session?.user?.email}};saveSession()}
+async function freshSession(){if(!session)return null;if((session.expires_at||0)*1000-60000>Date.now())return session;
+  try{const j=await api('/auth/v1/token?grant_type=refresh_token',{method:'POST',auth:false,body:{refresh_token:session.refresh_token}});setSession(j);return session}
+  catch(e){if(e instanceof TypeError)return session;session=null;saveSession();return null}}
+function syncText(){return({synced:'Everything is synced',saving:'Saving to your account…',pending:'Saving to your account…',offline:'Offline. Changes will sync when you reconnect.',error:'Could not sync: '+syncMsg,conflict:'Waiting for you to choose a version'}[syncSt]||'Not synced yet')+(meta.syncedAt?' · last synced '+new Date(meta.syncedAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')}
+function setSync(st,m=''){syncSt=st;syncMsg=m;const el=$('#sync');if(el)el.textContent=session&&st?{synced:'· Synced',saving:'· Saving…',pending:'· Saving…',offline:'· Offline',error:'· Not synced',conflict:'· Check sync'}[st]:'';const l=$('#syncline');if(l)l.textContent=syncText()}
+function markDirty(){if(!meta.userId)return;meta.dirty=true;saveMeta();setSync('pending');clearTimeout(pushT);pushT=setTimeout(()=>push(),1500)}
+const pullRemote=async()=>(await api('/rest/v1/akiba_state?select=data,updated_at&user_id=eq.'+encodeURIComponent(meta.userId)))[0]||null;
+const fail=e=>{setSync(e instanceof TypeError?'offline':'error',nice(e));if(e.code==='signed_out')showGate('signin','Your session ended. Please sign in again.')};
+async function push(force){if(!session||!meta.userId||syncing)return;if(!navigator.onLine)return setSync('offline');syncing=true;setSync('saving');
+  try{if(!force){const r=await pullRemote();const rt=r?.data?.updatedAt||0;if(r&&rt>(meta.lastSynced||0)&&rt!==S.updatedAt){syncing=false;return resolveConflict(r)}}
+    const sent=S.updatedAt;
+    await api('/rest/v1/akiba_state?on_conflict=user_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:{user_id:meta.userId,data:S,updated_at:new Date().toISOString()}});
+    meta.lastSynced=sent;meta.syncedAt=Date.now();meta.dirty=S.updatedAt!==sent;saveMeta();setSync(meta.dirty?'pending':'synced');
+    if(meta.dirty){clearTimeout(pushT);pushT=setTimeout(()=>push(),1500)}}
+  catch(e){fail(e)}finally{syncing=false}}
+async function syncNow(){if(!session||!meta.userId)return;if(!navigator.onLine)return setSync('offline');
+  try{const r=await pullRemote();if(!r)return push(true);const rt=r.data?.updatedAt||0;
+    if(!meta.dirty){if(rt!==S.updatedAt){S=normalize(r.data);persistLocal();if(!document.body.classList.contains('locked'))render()}meta.lastSynced=rt;meta.syncedAt=Date.now();saveMeta();return setSync('synced')}
+    if(rt<=(meta.lastSynced||0))return push(true);
+    return resolveConflict(r)}
+  catch(e){fail(e)}}
+async function resolveConflict(r){setSync('conflict');const rt=r.data?.updatedAt||0,when=t=>t?new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+  const keep=await ask(`This phone and your online account both have changes. Online: ${r.data?.tx?.length||0} entries and ${r.data?.goals?.length||0} goals${rt?', saved '+when(rt):''}. This phone: ${S.tx.length} entries and ${S.goals.length} goals. Which one should Akiba keep?`,'Keep this phone’s','Use the online one',true);
+  if(keep)return push(true);
+  S=normalize(r.data);persistLocal();meta.dirty=false;meta.lastSynced=rt;meta.syncedAt=Date.now();saveMeta();if(!document.body.classList.contains('locked'))render();setSync('synced')}
+async function afterLogin(){const uid=session.user.id;
+  if(meta.userId&&meta.userId!==uid){S=fresh();persistLocal();meta={};lock={};saveLock()}
+  const first=!meta.userId;meta.userId=uid;meta.email=session.user.email;if(first){meta.dirty=S.tx.length>0||S.goals.length>0;meta.lastSynced=0}saveMeta();
+  await syncNow();
+  if(!lock.pinHash)showGate('setpin');else unlockApp()}
+async function signOut(){if(meta.dirty&&!await ask('Some changes haven’t synced yet and will be lost if you sign out now. Sign out anyway?','Sign out'))return;
+  try{await api('/auth/v1/logout',{method:'POST'})}catch(e){}
+  clearTimeout(pushT);session=null;saveSession();S=fresh();persistLocal();meta={email:meta.email};saveMeta();lock={};saveLock();setSync('');showGate('signin','You’re signed out.')}
+
+/* PIN and Face ID: a lock for this phone; the password protects the account */
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64=x=>Uint8Array.from(atob(x.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function sha(x){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x));return[...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,'0')).join('')}
+async function bioAvailable(){try{return!!(window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())}catch(e){return false}}
+async function bioEnroll(){const c=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Akiba'},user:{id:new TextEncoder().encode(meta.userId||'akiba'),name:meta.email||'Akiba',displayName:S.name||meta.email||'Akiba'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},timeout:60000}});lock.cred=b64(c.rawId);saveLock()}
+async function bioUnlock(){await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:unb64(lock.cred),transports:['internal']}],userVerification:'required',timeout:60000}})}
+
+const GATES={
+signin:()=>`<p class="sub">Sign in to your account</p><form id="gf1"><label for="ge">Email</label><input id="ge" type="email" autocomplete="email" required value="${esc(meta.email||'')}"><label for="gpw">Password</label><input id="gpw" type="password" autocomplete="current-password" required><button class="btn pri wide">Sign in</button></form><div class="glinks"><button class="lnk" data-g="signup">Create an account</button><button class="lnk" data-g="forgot">Forgot password?</button></div>`,
+signup:()=>`<p class="sub">Create your account</p><form id="gf1"><label for="ge">Email</label><input id="ge" type="email" autocomplete="email" required><label for="gpw">Password</label><input id="gpw" type="password" autocomplete="new-password" required><small>At least 8 characters.</small><label for="gpw2">Confirm password</label><input id="gpw2" type="password" autocomplete="new-password" required><button class="btn pri wide">Create account</button></form><div class="glinks"><button class="lnk" data-g="signin">I already have an account</button></div>`,
+forgot:()=>`<p class="sub">Reset your password</p><form id="gf1"><label for="ge">Email</label><input id="ge" type="email" autocomplete="email" required value="${esc(meta.email||'')}"><button class="btn pri wide">Send reset link</button></form><div class="glinks"><button class="lnk" data-g="signin">Back to sign in</button></div>`,
+newpass:()=>`<p class="sub">Choose a new password</p><form id="gf1"><label for="gpw">New password</label><input id="gpw" type="password" autocomplete="new-password" required><small>At least 8 characters.</small><label for="gpw2">Confirm password</label><input id="gpw2" type="password" autocomplete="new-password" required><button class="btn pri wide">Save password</button></form>`,
+setpin:()=>`<p class="sub">${wantNewPin?'Choose your new PIN':'Set a PIN to open Akiba on this phone'}</p><form id="gf1"><label for="gp1">PIN, 4 to 6 digits</label><input id="gp1" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" required><label for="gp2">Enter it again</label><input id="gp2" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" required><button class="btn pri wide">Save PIN</button></form>`,
+bio:()=>`<p class="sub">Unlock with Face ID?</p><p>You can always use your PIN instead.</p><button class="btn pri wide" data-g="bioyes">Turn on Face ID</button><button class="btn wide" data-g="biono" style="margin-top:8px">Not now</button>`,
+lock:()=>`<p class="sub">${wantNewPin?'Enter your current PIN':'Enter your PIN'}</p><form id="gf1"><input id="gp1" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="PIN" required><button class="btn pri wide">${wantNewPin?'Continue':'Unlock'}</button></form>${lock.cred&&!wantNewPin?'<button class="btn wide" data-g="bio" style="margin-top:8px">Unlock with Face ID</button>':''}<div class="glinks"><button class="lnk" data-g="usepw">Forgot PIN? Use your password</button>${wantNewPin?'<button class="lnk" data-g="cancelpin">Cancel</button>':''}</div><p class="small">${esc(meta.email||'')}</p>`,
+sent:()=>`<p class="sub">Check your email</p><p>We sent a link to <strong>${esc(gEmail)}</strong>. Open it on this phone to continue. It can take a minute, and may land in spam.</p><div class="glinks"><button class="lnk" data-g="signin">Back to sign in</button></div>`};
+function showGate(mode,msg='',ok=false){document.body.classList.add('locked');closeModal();const g=$('#gate');g.hidden=false;
+  g.innerHTML=`<div class="gbox"><div class="logo">A</div><h1>Akiba</h1>${GATES[mode]()}<p id="gmsg" class="gmsg${ok?' ok':''}" role="alert">${esc(msg)}</p></div>`;bindGate(mode);
+  if(mode==='lock'||mode==='setpin')setTimeout(()=>$('#gp1')?.focus(),80)}
+function unlockApp(){const g=$('#gate');g.hidden=true;g.innerHTML='';document.body.classList.remove('locked');lock.fails=0;saveLock();route();syncNow()}
+function gmsg(m){const e=$('#gmsg');if(e){e.textContent=m;e.className='gmsg'}}
+function bindGate(mode){
+  $('#gate').querySelectorAll('[data-g]').forEach(b=>b.onclick=async()=>{const g=b.dataset.g;
+    if(g==='bioyes'){try{await bioEnroll();toast('Face ID is on')}catch(e){toast('Face ID couldn’t be set up. Use your PIN.',3500)}unlockApp()}
+    else if(g==='biono')unlockApp();
+    else if(g==='bio'){try{await bioUnlock();unlockApp()}catch(e){gmsg('Face ID didn’t work. Use your PIN.')}}
+    else if(g==='usepw'){wantNewPin=false;lock.reset=true;saveLock();showGate('signin','Sign in with your password, then set a new PIN.')}
+    else if(g==='cancelpin'){wantNewPin=false;unlockApp()}
+    else showGate(g)});
+  const f=$('#gf1');if(!f)return;
+  f.onsubmit=async e=>{e.preventDefault();gmsg('');const v=id=>$('#'+id)?.value||'',btn=f.querySelector('.pri'),busy=x=>{btn.disabled=x;btn.style.opacity=x?.6:1};
+    try{
+      if(mode==='signin'){busy(true);const j=await api('/auth/v1/token?grant_type=password',{method:'POST',auth:false,body:{email:v('ge').trim(),password:v('gpw')}});setSession(j);if(lock.reset){lock={};saveLock()}await afterLogin()}
+      else if(mode==='signup'){if(v('gpw').length<8)return gmsg('Use at least 8 characters.');if(v('gpw')!==v('gpw2'))return gmsg('The passwords don’t match.');busy(true);gEmail=v('ge').trim();
+        const j=await api('/auth/v1/signup?redirect_to='+encodeURIComponent(SITE),{method:'POST',auth:false,body:{email:gEmail,password:v('gpw')}});if(j?.access_token){setSession(j);await afterLogin()}else showGate('sent')}
+      else if(mode==='forgot'){busy(true);gEmail=v('ge').trim();await api('/auth/v1/recover?redirect_to='+encodeURIComponent(SITE),{method:'POST',auth:false,body:{email:gEmail}});showGate('sent')}
+      else if(mode==='newpass'){if(v('gpw').length<8)return gmsg('Use at least 8 characters.');if(v('gpw')!==v('gpw2'))return gmsg('The passwords don’t match.');busy(true);await api('/auth/v1/user',{method:'PUT',body:{password:v('gpw')}});toast('Password changed');lock={};saveLock();await afterLogin()}
+      else if(mode==='setpin'){const p=v('gp1');if(!/^\d{4,6}$/.test(p))return gmsg('Use 4 to 6 digits.');if(p!==v('gp2'))return gmsg('The PINs don’t match.');
+        lock.salt=b64(crypto.getRandomValues(new Uint8Array(16)));lock.pinHash=await sha(lock.salt+p);lock.fails=0;delete lock.reset;saveLock();toast('PIN saved');
+        const again=wantNewPin;wantNewPin=false;if(!again&&!lock.cred&&await bioAvailable())showGate('bio');else unlockApp()}
+      else if(mode==='lock'){if(await sha(lock.salt+v('gp1'))===lock.pinHash){if(wantNewPin){lock.fails=0;saveLock();return showGate('setpin')}return unlockApp()}
+        lock.fails=(lock.fails||0)+1;saveLock();$('#gp1').value='';
+        if(lock.fails>=5){wantNewPin=false;lock.reset=true;saveLock();showGate('signin','Too many wrong PINs. Sign in with your password.')}else gmsg(`Wrong PIN. ${5-lock.fails} ${5-lock.fails===1?'try':'tries'} left.`)}
+    }catch(err){busy(false);gmsg(nice(err))}};
+}
+async function boot(){
+  const h=location.hash.slice(1);
+  if(/access_token=|error_description=/.test(h)){const q=new URLSearchParams(h);try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+    if(q.get('error_description'))return showGate('signin',q.get('error_description'));
+    session={access_token:q.get('access_token'),refresh_token:q.get('refresh_token'),expires_at:+q.get('expires_at')||Math.floor(Date.now()/1000)+(+q.get('expires_in')||3600),user:{}};
+    try{const u=await api('/auth/v1/user');session.user={id:u.id,email:u.email};saveSession()}catch(e){session=null;saveSession();return showGate('signin',nice(e))}
+    if(q.get('type')==='recovery')return showGate('newpass');
+    return afterLogin()}
+  if(!session)return showGate('signin');
+  if(lock.reset)return showGate('signin','Sign in with your password, then set a new PIN.');
+  if(!lock.pinHash)return showGate('setpin');
+  showGate('lock')}
 
 const isMe=t=>(t.memberId||'me')==='me';
 const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:0;
@@ -253,12 +376,14 @@ ${tot?`<div class="fig" data-c="donut" data-a="${cm}" style="min-height:220px;ma
 
 function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sample);
   const catRow=(c,i,t)=>`<div class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span style="flex:1">${esc(c.name)}</span>${t==='expense'?`<input style="width:110px" inputmode="decimal" data-budget="${i}" value="${c.budget||''}" placeholder="Budget" aria-label="Monthly budget for ${esc(c.name)}">`:''}<button class="btn" data-act="delcat" data-i="${i}" data-t="${t}" aria-label="Remove ${esc(c.name)}">✕</button></div>`;
-  return`<section class="band"><h2>Profile</h2><div class="panel"><label for="pn" style="margin-top:0">Your name, used in group summaries</label><input id="pn" value="${esc(S.name)}" placeholder="e.g. John">
+  return`<section class="band"><h2>Account</h2><div class="panel"><p style="margin-top:0">Signed in as <strong>${esc(meta.email||'')}</strong></p><p class="small" id="syncline">${esc(syncText())}</p>
+<div class="row"><button class="btn pri" data-act="syncnow">Sync now</button><button class="btn" data-act="lock">Lock now</button><button class="btn" data-act="changepin">Change PIN</button><button class="btn" data-act="biotoggle">${lock.cred?'Turn off Face ID':'Turn on Face ID'}</button><button class="btn danger" data-act="signout">Sign out</button></div></div></section>
+<section class="band"><h2>Profile</h2><div class="panel"><label for="pn" style="margin-top:0">Your name, used in group summaries</label><input id="pn" value="${esc(S.name)}" placeholder="e.g. John">
 <label for="pb">Starting wallet balance (KES)</label><input id="pb" inputmode="decimal" value="${S.startBal||''}" placeholder="0"><small>What you had before you started tracking here.</small><br><button class="btn pri" data-act="saveprof" style="margin-top:12px">Save profile</button></div></section>
 <section class="band"><h2>Categories and monthly budgets</h2><p class="small" style="margin-top:-6px">Give an expense category a budget to track it on Home. Leave empty for no budget.</p>
 <h3>Expenses</h3>${S.cats.expense.map((c,i)=>catRow(c,i,'expense')).join('')}<h3>Income</h3>${S.cats.income.map((c,i)=>catRow(c,i,'income')).join('')}
 <div class="row" style="margin-top:12px"><input id="ncat" placeholder="New category" style="flex:1 1 160px"><select id="ncatt" style="width:auto" aria-label="Category type"><option value="expense">Expense</option><option value="income">Income</option></select><button class="btn" data-act="addcat">Add</button></div></section>
-<section class="band"><h2>Backup</h2><div class="panel"><p style="margin-top:0">${canStore?'Everything is saved in this browser, on this phone only. Nothing is uploaded anywhere.':'<strong class="out">This browser is blocking storage, so your entries will be lost when the page closes.</strong> Copy a backup before leaving.'} Clearing browser data or changing phones wipes it, so keep a backup somewhere safe, like a note to yourself on WhatsApp or in your email.</p>
+<section class="band"><h2>Backup</h2><div class="panel"><p style="margin-top:0">Your data is saved on this phone and in your Akiba account, so you can sign in on another phone and carry on. Only you can see it. A backup file is extra insurance if you ever lose access to the account.</p>
 <p class="small">Last backup: ${S.lastBackup?dLong(S.lastBackup):'never'}</p><div class="row"><button class="btn pri" data-act="backup">Copy backup</button><button class="btn" data-act="restore">Restore</button><button class="btn" data-act="csv">Copy for Excel</button></div></div></section>
 <section class="band"><h2>Data</h2><div class="row">${hasSample?'<button class="btn" data-act="clearsample">Remove sample data</button>':'<button class="btn" data-act="sample">Load sample data</button>'}<button class="btn danger" data-act="reset">Erase everything</button></div></section>`}
 
@@ -305,7 +430,7 @@ function bindView(){
 function openModal(h){$('#mbody').innerHTML=h;$('#modal').hidden=false;document.body.style.overflow='hidden'}
 function closeModal(){$('#modal').hidden=true;document.body.style.overflow=''}
 let tt;function toast(m,ms=2200){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,ms)}
-function ask(msg,yes='Yes, go ahead'){return new Promise(res=>{$('#askmsg').textContent=msg;$('#askyes').textContent=yes;$('#ask').hidden=false;const done=v=>{$('#ask').hidden=true;res(v)};$('#askyes').onclick=()=>done(true);$('#askno').onclick=()=>done(false);$('#askno').focus()})}
+function ask(msg,yes='Yes, go ahead',no='Cancel',must=false){return new Promise(res=>{$('#askmsg').textContent=msg;$('#askyes').textContent=yes;$('#askno').textContent=no;$('#ask').dataset.must=must?'1':'';$('#ask').hidden=false;const done=v=>{$('#ask').hidden=true;res(v)};$('#askyes').onclick=()=>done(true);$('#askno').onclick=()=>done(false);$('#askno').focus()})}
 async function copy(txt,msg){try{await navigator.clipboard.writeText(txt);toast(msg||'Copied');return true}catch(e){toast('Copy was blocked. Select the text and copy it yourself.',3500);return false}}
 
 function parseSms(x){const r={};let m=x.match(/\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\b/);if(m)r.code=m[0];
@@ -439,18 +564,26 @@ document.addEventListener('click',async e=>{
   else if(a==='dorestore'){let d;try{d=JSON.parse($('#rs').value)}catch(x){return toast('That doesn’t look like an Akiba backup')}
     if(!d||!d.v||!Array.isArray(d.tx)||!Array.isArray(d.goals))return toast('That doesn’t look like an Akiba backup');
     if(await ask(`Replace everything with this backup (${d.tx.length} entries, ${d.goals.length} goals)?`,'Restore')){S=d;save();closeModal();go('home');toast('Backup restored')}}
+  else if(a==='syncnow'){await syncNow();toast(syncSt==='synced'?'Everything is synced':syncText())}
+  else if(a==='lock'){if(lock.pinHash)showGate('lock')}
+  else if(a==='changepin'){wantNewPin=true;showGate('lock')}
+  else if(a==='biotoggle'){if(lock.cred){delete lock.cred;saveLock();render();toast('Face ID turned off')}else if(!await bioAvailable())toast('Face ID isn’t available in this browser',3000);else{try{await bioEnroll();render();toast('Face ID is on')}catch(x){toast('Face ID couldn’t be set up',3000)}}}
+  else if(a==='signout')signOut();
   else if(a==='sample')loadSample();
   else if(a==='clearsample'){const gs=new Set(S.goals.filter(g=>g.sample).map(g=>g.id));S.tx=S.tx.filter(t=>!t.sample&&!gs.has(t.goalId));S.goals=S.goals.filter(g=>!g.sample);S.cats.expense.forEach(c=>{if(c.sampleBudget){c.budget=0;delete c.sampleBudget}});save();if(V.goal&&gs.has(V.goal))go('home');else render();toast('Sample data removed')}
-  else if(a==='reset'){if(await ask('Erase all data on this phone? This cannot be undone. Copy a backup first if you might need it.','Erase everything')){S=fresh();save();go('home');toast('All data erased')}}
+  else if(a==='reset'){if(await ask('Erase all your data, on this phone and in your online account? This cannot be undone. Download a backup first if you might need it.','Erase everything')){S=fresh();save();go('home');toast('All data erased')}}
   else if(a==='saveprof'){const n=$('#pn').value.trim();S.name=n;S.startBal=parseFloat($('#pb').value.replace(/,/g,''))||0;S.goals.forEach(g=>{const me=g.members?.find(m=>m.id==='me');if(me)me.name=n||'Me'});save();render();toast('Profile saved')}
   else if(a==='addcat'){const n=$('#ncat').value.trim(),t=$('#ncatt').value;if(!n)return toast('Type a category name');if(S.cats[t].some(c=>c.name.toLowerCase()===n.toLowerCase()))return toast('That category already exists');S.cats[t].push(t==='expense'?{name:n,budget:0}:{name:n});save();render();toast('Category added')}
   else if(a==='delcat'){const t=b.dataset.t,i=+b.dataset.i;if(S.cats[t].length<=1)return toast('Keep at least one category');if(await ask(`Remove “${S.cats[t][i].name}”? Past entries keep their category.`,'Remove')){S.cats[t].splice(i,1);save();render()}}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#ask').hidden)$('#askno').click();else if(!$('#modal').hidden)closeModal()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#ask').hidden){if(!$('#ask').dataset.must)$('#askno').click()}else if(!$('#modal').hidden)closeModal()}
   if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-act][tabindex]')){e.preventDefault();e.target.click()}});
-window.addEventListener('hashchange',route);
+window.addEventListener('hashchange',()=>{if(!document.body.classList.contains('locked'))route()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();if(meta.dirty)push()}
+  else if(session&&!document.body.classList.contains('locked')){if(lock.pinHash&&hiddenAt&&Date.now()-hiddenAt>60000)showGate('lock');else syncNow()}});
+window.addEventListener('online',()=>{if(session&&meta.userId)meta.dirty?push():syncNow()});
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
-route();
+boot();
 }
 </script>
 </body>

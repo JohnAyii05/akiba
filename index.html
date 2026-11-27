@@ -93,6 +93,7 @@ label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:12px 
 .legend div{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:14px}
 .legend b{width:12px;height:12px;border-radius:3px}
 summary{cursor:pointer}
+[hidden]{display:none!important}
 #gate{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto}
 #gate[hidden]{display:none}
 .gbox{max-width:400px;margin:0 auto;padding:calc(48px + env(safe-area-inset-top)) 20px 40px}
@@ -291,7 +292,17 @@ function migrate(d){d.groups=Array.isArray(d.groups)?d.groups:[];d.pochiStart=+d
     d.groups.push(gr);g.groupId=gr.id;g.shares=g.equal===false?Object.fromEntries((g.members||[]).map(m=>[m.id,m.share])):null;for(const t of d.tx||[])if(t.goalId===g.id)t.groupId=gr.id}
   return d}
 const balance=()=>S.startBal+S.tx.reduce((a,t)=>a+walletDelta(t),0);
-const byDate=(a,b)=>b.date.localeCompare(a.date)||(b.created||0)-(a.created||0);
+/* Ordering: date, then time of day, then the balances in the messages themselves (which entry follows which), then entry order. A fee sits right after its payment. */
+let _tm=null,_ts=null,_tn=-1;const txMap=()=>{if(_ts!==S.tx||_tn!==S.tx.length){_tm=new Map(S.tx.map(t=>[t.id,t]));_ts=S.tx;_tn=S.tx.length}return _tm};
+const parentOf=x=>(x.linked&&txMap().get(x.linked))||x;
+function seq(a,b){const near=(x,y)=>Math.abs(x-y)<.01;
+  if(a.mbal!=null&&b.mbal!=null){const ab=near(b.mbal+walletDelta(a)-(a.fee||0),a.mbal),ba=near(a.mbal+walletDelta(b)-(b.fee||0),b.mbal);if(ab&&!ba)return 1;if(ba&&!ab)return-1}
+  if(a.pbal!=null&&b.pbal!=null){const ab=near(b.pbal+pochiDelta(a),a.pbal),ba=near(a.pbal+pochiDelta(b),b.pbal);if(ab&&!ba)return 1;if(ba&&!ab)return-1}
+  return 0}
+function byDate(a,b){const A=parentOf(a),B=parentOf(b);if(A===B)return a===b?0:a.linked?-1:1;
+  return B.date.localeCompare(A.date)||(A.time&&B.time?B.time.localeCompare(A.time):0)||-seq(A,B)||(B.created||0)-(A.created||0)}
+const notAfter=(x,t)=>byDate(x,t)>=0;
+function latestWith(k){let best=null;for(const t of S.tx)if(t[k]!=null&&(!best||byDate(t,best)<0))best=t;return best}
 const goalOf=id=>S.goals.find(g=>g.id===id);
 const memberName=t=>{const g=goalOf(t.goalId),gr=groupOf(t.groupId);return(g?.members?.find(m=>m.id===t.memberId)||gr?.members?.find(m=>m.id===t.memberId))?.name||''};
 function monthStats(k){let inc=0,exp=0,sav=0;for(const t of S.tx){if(mk(t.date)!==k)continue;if(t.type==='income')inc+=t.amount;else if(t.type==='expense')exp+=t.amount;else if(t.type==='save'&&isMe(t)&&!t.groupId)sav+=t.amount;else if(t.type==='withdraw'&&isMe(t)&&!t.groupId)sav-=t.amount;else if(t.type==='xfer'&&t.dir==='toZiidi')sav+=t.amount;else if(t.type==='xfer'&&t.dir==='fromZiidi')sav-=t.amount}return{inc,exp,sav}}
@@ -337,6 +348,7 @@ function vHome(){
 <div class="grid3"><div><p class="lbl">In · ${mName(cm)}</p><div class="num in">${fmtS(c.inc)}</div><div class="chg">${delta(c.inc,p.inc)}</div></div>
 <div><p class="lbl">Out</p><div class="num out">${fmtS(c.exp)}</div><div class="chg">${delta(c.exp,p.exp)}</div></div>
 <div><p class="lbl">Saved</p><div class="num">${fmtS(c.sav)}</div><div class="chg">${delta(c.sav,p.sav)}</div></div></div>
+${(c=>c?`<p class="small" style="margin:8px 0 0">M-Pesa showed ${fmt(c.amount)} after “${esc(c.label)}”. ${Math.abs(c.diff)<1?'<span class="in">Akiba matches.</span>':`<span class="out">Akiba shows ${fmt(Math.abs(c.diff))} ${c.diff>0?'more':'less'}</span>. <button class="lnk" data-act="mpesafix">Make Akiba match</button>`}</p>`:'')(mpesaCheck())}
 ${ziidiBal()||S.tx.some(t=>ziidiDelta(t))?`<p class="small" style="margin:10px 0 0">Savings in Ziidi: <strong>${fmt(ziidiBal())}</strong> · <a href="#goals">Goals</a></p>`:''}
 ${S.groups.length?`<p class="small" style="margin:6px 0 0">Group money in Pochi: <strong>${fmt(pochiBal())}</strong> · <a href="#groups">Groups</a></p>`:''}
 <div class="row" style="margin-top:14px"><button class="btn pri" data-act="tx" data-type="expense">Add expense</button><button class="btn" data-act="tx" data-type="income">Add income</button><button class="btn" data-act="paste">Paste M-Pesa</button></div></section>
@@ -415,8 +427,8 @@ function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sampl
 <p class="small">Last backup: ${S.lastBackup?dLong(S.lastBackup):'never'}</p><div class="row"><button class="btn pri" data-act="backup">Copy backup</button><button class="btn" data-act="restore">Restore</button><button class="btn" data-act="csv">Copy for Excel</button></div></div></section>
 <section class="band"><h2>Data</h2><div class="row">${hasSample?'<button class="btn" data-act="clearsample">Remove sample data</button>':'<button class="btn" data-act="sample">Load sample data</button>'}<button class="btn danger" data-act="reset">Erase everything</button></div></section>`}
 
-function pochiCheck(){const sn=S.pochiSeen;if(!sn)return null;const t=S.tx.find(x=>x.id===sn.txId);if(!t)return null;
-  const before=x=>x.date<t.date||(x.date===t.date&&(x.created||0)<=(t.created||0));
+function pochiCheck(){const lt=latestWith('pbal'),sn=lt?{amount:lt.pbal}:S.pochiSeen;if(!sn)return null;const t=lt||S.tx.find(x=>x.id===sn.txId);if(!t)return null;
+  const before=x=>notAfter(x,t);
   const bal=(+S.pochiStart||0)+openings()+S.tx.filter(before).reduce((a,x)=>a+pochiDelta(x),0);
   return{amount:sn.amount,diff:bal-sn.amount,label:txTitle(t)+', '+dNice(t.date)}}
 function groupCard(g){const s=grStat(g),n=g.members.length;return`<div class="card" data-act="group" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${n} member${n===1?'':'s'}</span></div>
@@ -471,7 +483,7 @@ function groupForm(g={}){const isNew=!g.id,others=(g.members||[]).filter(m=>m.id
     const rec={name:$('#grn').value.trim(),members,contrib:parseFloat($('#grc').value.replace(/,/g,''))||0,opening:parseFloat($('#gro').value.replace(/,/g,''))||0,updated:Date.now()};
     if(isNew){const n={id:uid(),owner:S.owner,created:Date.now(),...rec};S.groups.push(n);save();closeModal();go('group-'+n.id);toast('Group created')}
     else{Object.assign(g,rec);syncGoalMembers(g);save();closeModal();render();toast('Group updated')}}}
-function xferForm(o){const t=o.t||{};let d=t.dir||o.dir||'toPochi',seenBal=o.pochiBal;
+function xferForm(o){const t=o.t||{};let d=t.dir||o.dir||'toPochi',seenBal=o.pochiBal;const sm={fee:o.fee,mbal:o.mpesaBal,time:o.time,date0:o.date};
   openModal(`<form id="xf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit transfer':'Move money'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
 <div class="seg" id="xseg" style="margin-top:12px"><button type="button" data-d="toPochi" class="${d==='toPochi'?'on':''}">M-Pesa → Pochi</button><button type="button" data-d="toPersonal" class="${d==='toPersonal'?'on':''}">Pochi → M-Pesa</button></div>
 <p class="small">Money moving between your own two wallets. It isn’t counted as income or spending.</p>
@@ -479,14 +491,15 @@ function xferForm(o){const t=o.t||{};let d=t.dir||o.dir||'toPochi',seenBal=o.poc
 <label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??o.amount??'')}" autocomplete="off">
 <div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional"></div></div>
 <label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="Optional">
+${t.id?'':feeHtml(o.fee)}
 <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
-  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;if(smsKind(r)!=='pochi-withdraw'&&openFromSms(e.target.value))return;$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.pochiBal!=null)seenBal=r.pochiBal;toast('Filled in from the message')};
+  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;if(smsKind(r)!=='pochi-withdraw'&&openFromSms(e.target.value))return;$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.pochiBal!=null)seenBal=r.pochiBal;if(r.mpesaBal!=null)sm.mbal=r.mpesaBal;if(r.fee!=null)setFee(sm,r.fee);sm.time=r.time;sm.date0=r.date;toast('Filled in from the message')};
   $('#xseg').onclick=e=>{const b=e.target.closest('button');if(!b)return;d=b.dataset.d;$('#xseg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};
   $('#xf').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#fa').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
     const rec={id:t.id||uid(),type:'xfer',dir:d,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code:$('#fcode').value.trim().toUpperCase(),cat:'',owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
-    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);if(seenBal!=null)S.pochiSeen={amount:seenBal,txId:rec.id};save();closeModal();render();toast('Saved')};
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);if(!t.id){sm.pbal=seenBal;afterSmsSave(rec,sm)}save();closeModal();render();toast('Saved')};
   if(!o.paste)setTimeout(()=>$('#fa')?.focus(),60)}
-function ziidiForm(o){const t=o.t||{};let d=t.via==='ziidi'?(t.type==='withdraw'?'fromZiidi':'toZiidi'):(t.dir||o.dir||'toZiidi');const gid=t.goalId||o.goalId;
+function ziidiForm(o){const t=o.t||{},sm={fee:o.fee,mbal:o.mpesaBal,time:o.time,date0:o.date};let d=t.via==='ziidi'?(t.type==='withdraw'?'fromZiidi':'toZiidi'):(t.dir||o.dir||'toZiidi');const gid=t.goalId||o.goalId;
   const goals=S.goals.filter(g=>g.mode!=='group'&&(!g.archived||g.id===gid));
   openModal(`<form id="zf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit Ziidi entry':'Ziidi savings'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
 <div class="seg" id="zseg" style="margin-top:12px"><button type="button" data-d="toZiidi" class="${d==='toZiidi'?'on':''}">M-Pesa → Ziidi</button><button type="button" data-d="fromZiidi" class="${d==='fromZiidi'?'on':''}">Ziidi → M-Pesa</button></div>
@@ -496,17 +509,18 @@ function ziidiForm(o){const t=o.t||{};let d=t.via==='ziidi'?(t.type==='withdraw'
 <label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??o.amount??'')}" autocomplete="off">
 <div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional"></div></div>
 <label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="Optional">
+${t.id?'':feeHtml(o.fee)}
 <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
   const setD=x=>{d=x;$('#zseg').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.d===x))};
   $('#zseg').onclick=e=>{const b=e.target.closest('button');if(b)setD(b.dataset.d)};
-  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;if(!r.ziidi&&openFromSms(e.target.value))return;$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.ziidi)setD(r.ziidi==='in'?'toZiidi':'fromZiidi');toast('Filled in from the message')};
+  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;if(!r.ziidi&&openFromSms(e.target.value))return;$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.ziidi)setD(r.ziidi==='in'?'toZiidi':'fromZiidi');if(r.mpesaBal!=null)sm.mbal=r.mpesaBal;if(r.fee!=null)setFee(sm,r.fee);sm.time=r.time;sm.date0=r.date;toast('Filled in from the message')};
   $('#zf').onsubmit=async e=>{e.preventDefault();const amount=parseFloat($('#fa').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
     const code=$('#fcode').value.trim().toUpperCase(),goalId=$('#zgo').value||undefined;
     if(code&&S.tx.some(x=>x.code===code&&x.id!==t.id)&&!await ask(`M-Pesa code ${code} is already recorded. Save it again anyway?`,'Save anyway'))return;
     if(d==='fromZiidi'&&!t.id&&amount>ziidiBal()+.01&&!await ask(`Akiba shows only ${fmt(ziidiBal())} in Ziidi. Save anyway?`,'Save anyway'))return;
     const base={id:t.id||uid(),amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:'',owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
     const rec=goalId?{...base,type:d==='toZiidi'?'save':'withdraw',goalId,memberId:'me',via:'ziidi',dir:undefined}:{...base,type:'xfer',dir:d,goalId:undefined,memberId:undefined,via:undefined};
-    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);if(!t.id)afterSmsSave(rec,sm);
     save();closeModal();render();toast('Saved');if(goalId&&rec.type==='save')checkMs(goalOf(goalId))};
   if(!o.paste)setTimeout(()=>$('#fa')?.focus(),60)}
 function ziidiBalForm(){const zb=ziidiBal(),first=!S.ziidiStart&&!S.tx.some(t=>ziidiDelta(t));
@@ -565,7 +579,7 @@ function bindView(){
 
 /* ---------- modals ---------- */
 function openModal(h){$('#mbody').innerHTML=h;$('#modal').hidden=false;document.body.style.overflow='hidden'}
-function closeModal(){$('#modal').hidden=true;document.body.style.overflow=''}
+function closeModal(){$('#modal').hidden=true;document.body.style.overflow='';if(Qt&&!document.body.classList.contains('locked'))setTimeout(()=>{if($('#modal').hidden)nextQ()},250)}
 let tt;function toast(m,ms=2200){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,ms)}
 function ask(msg,yes='Yes, go ahead',no='Cancel',must=false){return new Promise(res=>{$('#askmsg').textContent=msg;$('#askyes').textContent=yes;$('#askno').textContent=no;$('#ask').dataset.must=must?'1':'';$('#ask').hidden=false;const done=v=>{$('#ask').hidden=true;res(v)};$('#askyes').onclick=()=>done(true);$('#askno').onclick=()=>done(false);$('#askno').focus()})}
 async function copy(txt,msg){try{await navigator.clipboard.writeText(txt);toast(msg||'Copied');return true}catch(e){toast('Copy was blocked. Select the text and copy it yourself.',3500);return false}}
@@ -574,14 +588,37 @@ function parseSms(x){const r={};x=String(x).replace(/\s+/g,' ');let m=x.match(/\
   m=x.match(/Ksh\s?([\d,]+(?:\.\d{1,2})?)/i);if(m)r.amount=parseFloat(m[1].replace(/,/g,''));
   m=x.match(/on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);if(m)r.date=`${m[3].length===2?'20'+m[3]:m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
   if(/pochi/i.test(x)){r.pochi=true;m=x.match(/Pochi balance is Ksh\s?([\d,]+(?:\.\d{1,2})?)/i);if(m)r.pochiBal=parseFloat(m[1].replace(/,/g,''))}
-  if(/you have received|received\s+Ksh/i.test(x)){r.type='income';m=x.match(/from\s+(.+?)(?:\s+\+?\d{9,}|\s+on\s|\.)/i);if(m){r.name=tcase(m[1].replace(/[\s-]+$/,''));r.note='From '+r.name}}
-  else if(/sent to|paid to|withdraw|bought/i.test(x)){r.type='expense';m=x.match(/(sent to|paid to)\s+(.+?)(?:\s+\+?\d{9,}|\s+for account|\s+from\s|\s+on\s|\.)/i);if(m)r.note=(/paid/i.test(m[1])?'Paid ':'Sent to ')+tcase(m[2])}
+  if(/you have received|received\s+Ksh/i.test(x)){r.type='income';m=x.match(/from\s+(.+?)(?:\s+\+?\d{9,}|\s+0[\dxX*]{9}\b|\s+on\s|\.)/i);if(m){r.name=tcase(m[1].replace(/[\s-]+$/,''));r.note='From '+r.name}}
+  else if(/sent to|paid to|withdraw|bought/i.test(x)){r.type='expense';m=x.match(/(sent to|paid to)\s+(.+?)(?:\s+\+?\d{9,}|\s+0[\dxX*]{9}\b|\s+for account|\s+from\s|\s+on\s|\.)/i);if(m)r.note=(/paid/i.test(m[1])?'Paid ':'Sent to ')+tcase(m[2])}
+  m=x.match(/at\s+(\d{1,2}):(\d{2})\s*([AP]M)/i);if(m)r.time=String((+m[1])%12+(/p/i.test(m[3])?12:0)).padStart(2,'0')+':'+m[2];
+  m=x.match(/Transaction cost,?\s*Ksh\s?([\d,]+(?:\.\d{1,2})?)/i);if(m)r.fee=parseFloat(m[1].replace(/,/g,''));
+  m=x.match(/M-?PESA balance is Ksh\s?([\d,]+(?:\.\d{1,2})?)/i);if(m)r.mpesaBal=parseFloat(m[1].replace(/,/g,''));
   if(/ziidi/i.test(x))r.ziidi=/sent to ziidi|paid to ziidi|to ziidi/i.test(x)?'in':/received|from ziidi|withdraw|redeem/i.test(x)?'out':'in';
   if(r.pochi&&r.type!=='income')r.pochiOut=/withdraw|moved|transferred|to (your )?m-?pesa/i.test(x)?'withdraw':'pay';
   if(!r.type&&/moved|transferred/i.test(x))r.type='expense';
   return r}
+const CAT_HINTS=[[/airtime|bundle|safaricom data/i,'Airtime & data'],[/kplc|token|nairobi water|zuku|dstv|gotv|startimes|wi-?fi|faiba/i,'Bills'],[/naivas|quickmart|carrefour|chandarana|magunas|cleanshelf|kfc|java|chicken inn|pizza|hotel|cafe|restaurant|butchery|mama mboga|kibanda/i,'Food'],[/paypal|jumia|kilimall|amazon|aliexpress|temu|shein/i,'Shopping'],[/uber|bolt|little cab|matatu|sacco|fare|shuttle|sgr|fuel|petrol|total|rubis|shell/i,'Transport'],[/hospital|clinic|pharmacy|chemist|medical/i,'Health'],[/church|tithe|offering|every nation/i,'Church & giving'],[/school|fees|university|uon|college|helb/i,'School'],[/rent|landlord|caretaker/i,'Rent'],[/netflix|showmax|spotify|cinema|imax|game|playstation|steam/i,'Entertainment']];
+const payeeKey=note=>normName(String(note||'').replace(/^(sent to|paid|from)\s+/i,''));
+function guessCat(note,type){const list=type==='income'?S.cats.income:S.cats.expense,has=n=>list.some(c=>c.name===n),k=payeeKey(note);if(!k)return null;
+  const learnt=(S.payees||{})[type+':'+k];if(learnt&&has(learnt))return learnt;if(type!=='expense')return null;
+  for(const[re,c]of CAT_HINTS)if(re.test(k)&&has(c))return c;return null}
+function learnCat(rec){const k=payeeKey(rec.note);if(!k||!rec.cat||!(rec.type==='expense'||rec.type==='income'))return;S.payees=S.payees||{};S.payees[rec.type+':'+k]=rec.cat}
+const feeHtml=f=>`<label id="feeRow" style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)" ${f>0?'':'hidden'}><input type="checkbox" id="ffee" style="width:22px;min-height:22px" checked> Also record the <span id="feeAmt">${fmt(f||0)}</span> transaction cost</label>`;
+function setFee(sm,f){sm.fee=f;const r=$('#feeRow');if(r){r.hidden=!(f>0);$('#feeAmt').textContent=fmt(f||0)}}
+function afterSmsSave(rec,sm){let last=rec;if(sm.time&&rec.date===sm.date0)rec.time=sm.time;if(sm.mbal!=null)rec.mbal=sm.mbal;if(sm.fee>0)rec.fee=sm.fee;if(sm.pbal!=null&&(rec.groupId||rec.type==='xfer'))rec.pbal=sm.pbal;
+  if(sm.fee>0&&$('#ffee')?.checked){if(!S.cats.expense.some(c=>c.name==='Transaction fees'))S.cats.expense.push({name:'Transaction fees',budget:0});
+    const f={id:uid(),type:'expense',amount:sm.fee,date:rec.date,time:rec.time,cat:'Transaction fees',note:'Transaction cost: '+txTitle(rec),code:'',linked:rec.id,owner:S.owner,created:(rec.created||Date.now())+1};S.tx.push(f);last=f}
+}
+function mpesaCheck(){const t=latestWith('mbal');if(!t)return null;const sn={amount:t.mbal};
+  const before=x=>notAfter(x,t)||x.linked===t.id;
+  const bal=(+S.startBal||0)+S.tx.filter(before).reduce((a,x)=>a+walletDelta(x),0);return{amount:sn.amount,diff:bal-sn.amount,label:txTitle(t)+', '+dNice(t.date)}}
+const splitSms=x=>String(x).split(/(?=\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\s+Confirmed)/).map(v=>v.trim()).filter(v=>parseSms(v).amount);
+let Q=[],Qt=0;
+function nextQ(){while(Q.length){const m=Q.shift(),r=parseSms(m);if(r.code&&S.tx.some(x=>x.code===r.code)){toast(`Skipped ${r.code}: already recorded`);continue}
+    if(openFromSms(m)){const h=$('#mbody h2');if(h)h.insertAdjacentHTML('afterend',`<p class="small" style="margin:6px 0 0">Message ${Qt-Q.length} of ${Qt} · Close to skip it</p>`);return}}
+  if(Qt){Qt=0;if(!$('#modal').hidden)closeModal();toast('All messages done')}}
 function smsKind(r){if(r.ziidi)return'ziidi-'+r.ziidi;if(r.pochi)return r.type==='income'?'pochi-in':'pochi-'+r.pochiOut;return r.type==='income'?'in':r.type==='expense'?'out':''}
-function openFromSms(text,ctx={}){const r=parseSms(text);if(!r.amount)return false;const base={paste:true,sms:text,amount:r.amount,date:r.date,code:r.code},k=smsKind(r);
+function openFromSms(text,ctx={}){const r=parseSms(text);if(!r.amount)return false;const base={paste:true,sms:text,amount:r.amount,date:r.date,code:r.code,fee:r.fee,mpesaBal:r.mpesaBal,time:r.time},k=smsKind(r);
   if(k.startsWith('pochi')&&k!=='pochi-withdraw'&&!S.groups.length){toast('That’s a Pochi message. Create a group under Groups first.',3500);return true}
   if(k==='ziidi-in'||k==='ziidi-out')ziidiForm({...base,dir:k==='ziidi-in'?'toZiidi':'fromZiidi',goalId:ctx.goalId});
   else if(k==='pochi-in')txForm({...base,type:'save',pochiBal:r.pochiBal,...memberPick(r.name)});
@@ -592,7 +629,11 @@ function openFromSms(text,ctx={}){const r=parseSms(text);if(!r.amount)return fal
   toast('Filled in from the message');return true}
 function pasteModal(){openModal(`<div class="row sp"><h2 style="margin:0">Paste a message</h2><button class="btn" data-act="close">Close</button></div><p class="small">Paste any M-Pesa, Pochi or Ziidi confirmation. Akiba works out what it is and fills in the form.</p>
 <textarea id="pm" style="min-height:170px" placeholder="Paste the SMS here" aria-label="SMS"></textarea><p id="pmmsg" class="small"></p>`);
-  $('#pm').oninput=e=>{if(!openFromSms(e.target.value))$('#pmmsg').textContent='Akiba couldn’t read that. Check it’s the whole message, or add the entry by hand.'}}
+  $('#pm').oninput=e=>{const parts=splitSms(e.target.value);
+    if(parts.length>1){const ks={'ziidi-in':'Ziidi saving','ziidi-out':'Out of Ziidi','pochi-in':'Pochi payment in','pochi-pay':'Pochi payment out','pochi-withdraw':'Pochi to M-Pesa',in:'Income',out:'Expense'};
+      $('#pmmsg').innerHTML=`<strong>${parts.length} messages found</strong><br>`+parts.map(m=>{const r=parseSms(m),dup=r.code&&S.tx.some(x=>x.code===r.code);return`${esc(ks[smsKind(r)]||'Unknown')} · ${fmtN(r.amount)} · ${r.date?dNice(r.date):''}${dup?' · already recorded':''}`}).join('<br>')+`<br><button class="btn pri" id="pmgo" style="margin-top:12px">Go through them</button>`;
+      $('#pmgo').onclick=()=>{Q=parts;Qt=parts.length;nextQ()};return}
+    if(!openFromSms(e.target.value))$('#pmmsg').textContent='Akiba couldn’t read that. Check it’s the whole message, or add the entry by hand.'}}
 function memberPick(name){if(!name)return{};const gr=S.groups.find(x=>!x.archived),m=gr&&findMember(gr.members,name);return m?{memberId:m.id}:{newName:name}}
 
 function txForm(o){
@@ -602,7 +643,7 @@ function txForm(o){
   const gr=groupOf(grid);
   if(gm&&!g&&!gr){closeModal();toast('Create a group first',3000);return groupForm()}
   const goals=gr?S.goals.filter(x=>x.groupId===gr.id&&(!x.archived||x.id===gid)):[],mems=gr?gr.members:g?.mode==='group'?g.members:null;
-  const cats=type==='income'?S.cats.income:S.cats.expense;
+  const cats=type==='income'?S.cats.income:S.cats.expense,gc=!t.id&&!t.cat?guessCat(t.note,type):null;
   const mSel=o.newName?'__new':(t.memberId||o.memberId||(mems?.some(m=>m.id==='me')?'me':mems?.[0]?.id));
   const title=gr?{save:g?'contribution':'payment',withdraw:'refund',gspend:'group expense'}[type]:{expense:'expense',income:'income',save:'contribution',withdraw:'withdrawal',gspend:'goal spending'}[type];
   openModal(`<form id="txf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit':'Add'} ${title}</h2><button type="button" class="btn" data-act="close">Close</button></div>
@@ -612,16 +653,17 @@ ${gr?`<label for="fgr">Group</label><select id="fgr">${S.groups.filter(x=>!x.arc
 <label for="fgo">For</label><select id="fgo"><option value="">General group fund</option>${goals.map(x=>`<option value="${x.id}" ${x.id===gid?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:''}
 <label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??o.amount??'')}" autocomplete="off">
 ${mems&&type!=='gspend'?`<label for="fmb">Member</label><select id="fmb">${mems.map(m=>`<option value="${m.id}" ${mSel===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}${gr?`<option value="__new" ${mSel==='__new'?'selected':''}>+ New member…</option>`:''}</select><input id="fnew" aria-label="New member's name" placeholder="New member’s name" value="${esc(o.newName||'')}" style="margin-top:8px" ${mSel==='__new'?'':'hidden'}>`:''}
-${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select id="fcat">${cats.map(c=>`<option ${t.cat===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}
+${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select id="fcat">${cats.map(c=>`<option ${(t.cat||gc)===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}
 <div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional" autocapitalize="characters"></div></div>
 <label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="${type==='expense'?'e.g. Lunch at campus':'Optional'}">
+${t.id||type==='income'||(gm&&gr&&type==='save')?'':feeHtml(o.fee)}
 <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
-  let seenBal=o.pochiBal;
+  let seenBal=o.pochiBal;const sm={fee:o.fee,mbal:o.mpesaBal,time:o.time,date0:o.date};
   const read=()=>({amount:$('#fa').value,date:$('#fd').value,note:$('#fn').value,code:$('#fcode').value});
-  const reopen=(tt,extra={})=>txForm({t:{...t,...read(),...tt},pochiBal:seenBal,...extra});
-  const apply=r=>{if(r.amount)$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.pochiBal!=null)seenBal=r.pochiBal;
+  const reopen=(tt,extra={})=>txForm({t:{...t,...read(),...tt},pochiBal:seenBal,fee:sm.fee,mpesaBal:sm.mbal,time:sm.time,date:sm.date0,...extra});
+  const apply=r=>{if(r.amount)$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.pochiBal!=null)seenBal=r.pochiBal;if(r.mpesaBal!=null)sm.mbal=r.mpesaBal;if(r.fee!=null)setFee(sm,r.fee);sm.time=r.time;sm.date0=r.date;
     if(r.name&&$('#fmb')){const m=findMember(mems,r.name);if(m){$('#fmb').value=m.id;$('#fnew').hidden=true}else if(gr){$('#fmb').value='__new';$('#fnew').hidden=false;$('#fnew').value=r.name}}
-    else if(r.note&&!gm&&!$('#fn').value)$('#fn').value=r.note};
+    else if(r.note&&!gm&&!$('#fn').value){$('#fn').value=r.note;const c=guessCat(r.note,type);if(c&&$('#fcat'))$('#fcat').value=c}};
   $('#seg')?.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.dataset.t!==type)reopen({type:b.dataset.t,cat:undefined})});
   if($('#fgr'))$('#fgr').onchange=e=>reopen({type,groupId:e.target.value,goalId:undefined,memberId:undefined},$('#fmb')?.value==='__new'&&$('#fnew').value?{newName:$('#fnew').value}:{});
   if($('#fmb'))$('#fmb').onchange=e=>{$('#fnew').hidden=e.target.value!=='__new';if(!$('#fnew').hidden)$('#fnew').focus()};
@@ -639,8 +681,8 @@ ${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select
       if(amount>room+.01&&!await ask(`That’s more than the ${fmt(Math.max(0,room))} available ${g2?'in this goal':'for this group'}. Save anyway?`,'Save anyway'))return}
     if(memberId==='__new'){memberId=uid();gr2.members.push({id:memberId,name:tcase($('#fnew').value)});syncGoalMembers(gr2)}
     const rec={id:t.id||uid(),type,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:$('#fcat')?.value||'',goalId:gid2,groupId:gm?(gr2?.id||g2?.groupId):undefined,memberId:type==='gspend'?undefined:memberId,owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
-    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);
-    if(seenBal!=null&&rec.groupId)S.pochiSeen={amount:seenBal,txId:rec.id};
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);learnCat(rec);
+    if(!t.id){sm.pbal=seenBal;afterSmsSave(rec,sm)}
     save();closeModal();render();toast('Saved');if(g2&&type==='save')checkMs(g2)};
   if(!o.paste)setTimeout(()=>$('#fa')?.focus(),60);
 }
@@ -745,6 +787,7 @@ document.addEventListener('click',async e=>{
   else if(a==='xfer')xferForm({});
   else if(a==='member')memberModal(b.dataset.gr,id);
   else if(a==='grshare')grShare(id);
+  else if(a==='mpesafix'){const c=mpesaCheck();if(c&&await ask(`Change your starting wallet balance by ${fmt(-c.diff)} so Akiba matches M-Pesa? Only do this once you’ve recorded everything up to that message.`,'Make it match')){S.startBal=(+S.startBal||0)-c.diff;save();render();toast('Wallet matched to M-Pesa')}}
   else if(a==='savepst'){S.pochiStart=parseFloat($('#pst').value.replace(/,/g,''))||0;save();render();toast('Saved')}
   else if(a==='pochifix'){const c=pochiCheck();if(c&&await ask(`Change “other money in Pochi” by ${fmt(-c.diff)} so Akiba matches M-Pesa? Only do this once you’ve recorded every payment.`,'Make it match')){S.pochiStart=(+S.pochiStart||0)-c.diff;save();render();toast('Pochi balance matched')}}
   else if(a==='editgoal')goalForm(goalOf(id));
@@ -752,7 +795,7 @@ document.addEventListener('click',async e=>{
   else if(a==='delgoal'){if(await ask('Delete this goal and all of its contributions? This cannot be undone.','Delete')){S.goals=S.goals.filter(g=>g.id!==id);S.tx=S.tx.filter(t=>t.goalId!==id);save();go('goals');toast('Goal deleted')}}
   else if(a==='share')shareModal(id);
   else if(a==='copyshare')copy($('#shtxt').value,'Copied. Paste it in your group chat.');
-  else if(a==='deltx'){if(await ask('Delete this entry?','Delete')){S.tx=S.tx.filter(t=>t.id!==id);save();closeModal();render();toast('Deleted')}}
+  else if(a==='deltx'){if(await ask('Delete this entry?','Delete')){S.tx=S.tx.filter(t=>t.id!==id&&t.linked!==id);save();closeModal();render();toast('Deleted')}}
   else if(a==='close')closeModal();
   else if(a==='csv'){if(!S.tx.length)return toast('Nothing to copy yet');copy(tsv(),'Copied. Paste into Excel or Google Sheets.')}
   else if(a==='backup')backupModal();

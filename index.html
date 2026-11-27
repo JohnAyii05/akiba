@@ -229,7 +229,7 @@ sent:()=>`<p class="sub">Check your email</p><p>We sent a link to <strong>${esc(
 function showGate(mode,msg='',ok=false){document.body.classList.add('locked');closeModal();const g=$('#gate');g.hidden=false;
   g.innerHTML=`<div class="gbox"><div class="logo">A</div><h1>Akiba</h1>${GATES[mode]()}<p id="gmsg" class="gmsg${ok?' ok':''}" role="alert">${esc(msg)}</p></div>`;bindGate(mode);
   if(mode==='lock'||mode==='setpin')setTimeout(()=>$('#gp1')?.focus(),80)}
-function unlockApp(){const g=$('#gate');g.hidden=true;g.innerHTML='';document.body.classList.remove('locked');lock.fails=0;saveLock();route();syncNow()}
+function unlockApp(){const g=$('#gate');g.hidden=true;g.innerHTML='';document.body.classList.remove('locked');lock.fails=0;saveLock();route();if(navigator.onLine&&session)syncNow().then(runRecurring);else runRecurring()}
 function gmsg(m){const e=$('#gmsg');if(e){e.textContent=m;e.className='gmsg'}}
 function bindGate(mode){
   $('#gate').querySelectorAll('[data-g]').forEach(b=>b.onclick=async()=>{const g=b.dataset.g;
@@ -269,7 +269,7 @@ async function boot(){
   showGate('lock')}
 
 const isMe=t=>(t.memberId||'me')==='me';
-const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'||t.dir==='toZiidi'?-t.amount:t.amount):0;
+const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'||t.dir==='toZiidi'?-t.amount:t.amount):t.type==='loan'&&!t.offWallet?(t.flow==='in'?t.amount:-t.amount):0;
 /* Pochi: group money the treasurer holds. Group payments, refunds and expenses move it; transfers move money between M-Pesa and Pochi. */
 const pochiDelta=t=>t.type==='xfer'?(t.dir==='toPochi'?t.amount:t.dir==='toPersonal'?-t.amount:0):t.groupId?(t.type==='save'?t.amount:t.type==='withdraw'||t.type==='gspend'?-t.amount:0):0;
 /* Ziidi: savings in the Ziidi money market fund. Deposits, withdrawals, goal savings made through Ziidi, and interest. */
@@ -287,7 +287,7 @@ function grStat(gr){const tx=S.tx.filter(t=>t.groupId===gr.id),cm=today().slice(
   return{tx,bal:(+gr.opening||0)+inn-out,inn,out,minn,mout,paid,mpaid}}
 function syncGoalMembers(gr){if(!gr)return;for(const g of S.goals.filter(x=>x.groupId===gr.id)){const sh=g.shares||{},fixed=gr.members.filter(m=>sh[m.id]!=null).reduce((a,m)=>a+sh[m.id],0),free=gr.members.filter(m=>sh[m.id]==null).length;
   g.mode='group';g.members=gr.members.map(m=>({id:m.id,name:m.name,share:sh[m.id]??(free?Math.max(0,100-fixed)/free:0)}))}}
-function migrate(d){d.groups=Array.isArray(d.groups)?d.groups:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
+function migrate(d){d.groups=Array.isArray(d.groups)?d.groups:[];d.debts=Array.isArray(d.debts)?d.debts:[];d.recurring=Array.isArray(d.recurring)?d.recurring:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
   for(const g of d.goals||[])if(g.mode==='group'&&!g.groupId){const gr={id:uid(),name:g.name,members:(g.members||[]).map(m=>({id:m.id,name:m.name})),contrib:0,opening:0,owner:'me',created:Date.now(),sample:g.sample||undefined};
     d.groups.push(gr);g.groupId=gr.id;g.shares=g.equal===false?Object.fromEntries((g.members||[]).map(m=>[m.id,m.share])):null;for(const t of d.tx||[])if(t.goalId===g.id)t.groupId=gr.id}
   return d}
@@ -332,9 +332,9 @@ function checkMs(g){if(!g)return;const p=gstat(g).pct*100;g.ms=g.ms||[];const ms
 /* ---------- views ---------- */
 let V={tab:'home',goal:null},F={m:today().slice(0,7),type:'',cat:'',q:'',sort:'date',dir:-1,cm:''},ros=[];
 function delta(a,b){if(!a&&!b)return'—';const d=a-b;return`${d>=0?'▲':'▼'} ${fmtS(Math.abs(d))} vs last month`}
-function txTitle(t){if(t.type==='interest')return t.note||'Ziidi interest';if(t.type==='xfer')return t.note||{toPochi:'Moved to Pochi',toPersonal:'Moved from Pochi to M-Pesa',toZiidi:'Saved to Ziidi',fromZiidi:'Taken out of Ziidi'}[t.dir]||'Transfer';const g=goalOf(t.goalId);if(!t.note&&t.groupId&&!g){const n=memberName(t)||'member';return t.type==='save'?'Payment from '+n:t.type==='withdraw'?'Refund to '+n:'Group expense'}const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
-function txAmt(t){const me=isMe(t);const[s,c]=t.type==='interest'?[t.amount>=0?'+':'','in']:t.groupId&&t.type!=='xfer'?[pochiDelta(t)>0?'+':'−','']:t.type==='xfer'?[walletDelta(t)>0?'+':'−','']:t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
-function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi transfer'):t.type==='interest'?'Ziidi':t.cat,t.via==='ziidi'?'via Ziidi':'',isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
+function txTitle(t){if(t.type==='loan'){const d=(S.debts||[]).find(x=>x.id===t.debtId),n=d?.person||'someone';return t.note||(t.loanKind==='open'?(d?.dir==='owed'?'Lent to '+n:'Borrowed from '+n):(d?.dir==='owed'?n+' repaid you':'Repaid '+n))}if(t.type==='interest')return t.note||'Ziidi interest';if(t.type==='xfer')return t.note||{toPochi:'Moved to Pochi',toPersonal:'Moved from Pochi to M-Pesa',toZiidi:'Saved to Ziidi',fromZiidi:'Taken out of Ziidi'}[t.dir]||'Transfer';const g=goalOf(t.goalId);if(!t.note&&t.groupId&&!g){const n=memberName(t)||'member';return t.type==='save'?'Payment from '+n:t.type==='withdraw'?'Refund to '+n:'Group expense'}const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
+function txAmt(t){const me=isMe(t);const[s,c]=t.type==='loan'?[t.offWallet?'':walletDelta(t)>0?'+':'−','']:t.type==='interest'?[t.amount>=0?'+':'','in']:t.groupId&&t.type!=='xfer'?[pochiDelta(t)>0?'+':'−','']:t.type==='xfer'?[walletDelta(t)>0?'+':'−','']:t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
+function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi transfer'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':t.cat,t.via==='ziidi'?'via Ziidi':'',isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
   return`<li data-act="edit" data-id="${t.id}" tabindex="0"><div><div>${esc(txTitle(t))}</div><small>${sub}</small></div>${txAmt(t)}</li>`}
 function goalCard(g){const s=gstat(g);return`<div class="card" data-act="goal" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${g.mode==='group'?esc(groupOf(g.groupId)?.name||'Group')+' · '+g.members.length:'Solo'}</span></div>
 <div class="row sp" style="margin:8px 0 6px"><span class="num amt">${fmt(s.collected)} <small>of ${fmtN(g.target)}</small></span><span class="small">${Math.floor(s.pct*100)}%</span></div>
@@ -352,13 +352,16 @@ ${(c=>c?`<p class="small" style="margin:8px 0 0">M-Pesa showed ${fmt(c.amount)} 
 ${ziidiBal()||S.tx.some(t=>ziidiDelta(t))?`<p class="small" style="margin:10px 0 0">Savings in Ziidi: <strong>${fmt(ziidiBal())}</strong> · <a href="#goals">Goals</a></p>`:''}
 ${S.groups.length?`<p class="small" style="margin:6px 0 0">Group money in Pochi: <strong>${fmt(pochiBal())}</strong> · <a href="#groups">Groups</a></p>`:''}
 <div class="row" style="margin-top:14px"><button class="btn pri" data-act="tx" data-type="expense">Add expense</button><button class="btn" data-act="tx" data-type="income">Add income</button><button class="btn" data-act="paste">Paste M-Pesa</button></div></section>
+${(a=>a.length?`<section class="band" style="padding-bottom:0"><div class="panel" style="border-left:4px solid var(--out)">${a.map(x=>`<p style="margin:4px 0">${x}</p>`).join('')}</div></section>`:'')(budgetAlerts())}
+${(()=>{const o=S.debts.filter(d=>!debtStat(d).done);if(!o.length)return'';const owe=o.filter(d=>d.dir==='owe').reduce((a,d)=>a+debtStat(d).left,0),owed=o.filter(d=>d.dir==='owed').reduce((a,d)=>a+debtStat(d).left,0),late=o.filter(d=>d.due&&debtStat(d).days<0).length;
+  return`<section class="band" style="padding-bottom:0"><a class="card" href="#debts" style="display:block;color:inherit;text-decoration:none;margin:0"><div class="row sp"><strong>Debts</strong><span class="small">View</span></div><p class="small" style="margin:6px 0 0">You owe <span class="out">${fmt(owe)}</span> · owed to you <span class="in">${fmt(owed)}</span>${late?` · <span class="out">${late} overdue</span>`:''}</p></a></section>`})()}
 ${!S.tx.length&&!S.goals.length?`<section class="band"><div class="empty"><p style="margin-top:0">Nothing here yet. Record your first income or expense, create a savings goal, or explore with sample data first.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="newgoal">Create a goal</button><button class="btn" data-act="sample">Try sample data</button></div></div></section>`:''}
 <section class="band"><div class="row sp"><h2>Goals</h2><a href="#goals" class="small">See all</a></div>${active.length?active.slice(0,3).map(goalCard).join(''):'<div class="empty">No savings goals yet.<br><button class="btn pri" data-act="newgoal" style="margin-top:10px">Create a goal</button></div>'}</section>
 ${budgets.length?`<section class="band"><h2>Budgets · ${mName(cm)}</h2>${budgets.map(b=>budgetRow(b,spent[b.name]||0)).join('')}</section>`:''}
 <section class="band"><div class="row sp"><h2>Recent</h2><a href="#money" class="small">All transactions</a></div>${recent.length?`<ul class="list">${recent.map(txLi).join('')}</ul>`:'<p class="small">Nothing recorded yet.</p>'}</section>`;
 }
 
-const TYPES={income:'Income',expense:'Expense',save:'Saved / group payment',withdraw:'Withdrawal / refund',gspend:'Goal or group spending',xfer:'Pochi / Ziidi transfer',interest:'Ziidi interest'};
+const TYPES={income:'Income',expense:'Expense',save:'Saved / group payment',withdraw:'Withdrawal / refund',gspend:'Goal or group spending',xfer:'Pochi / Ziidi transfer',interest:'Ziidi interest',loan:'Loan / repayment'};
 function vMoney(){
   const months=[...new Set([today().slice(0,7),...S.tx.map(t=>mk(t.date))])].sort().reverse();
   const cats=[...new Set(S.tx.map(t=>t.cat).filter(Boolean))].sort();
@@ -374,7 +377,7 @@ function vMoney(){
 <select id="fc" aria-label="Category"><option value="">All categories</option>${cats.map(c=>`<option ${F.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
 <input id="fq" type="search" placeholder="Search note, code, goal" value="${esc(F.q)}" aria-label="Search"></div>
 <div class="scroll"><table><thead><tr>${th('date','Date')}${th('note','Item')}${th('cat','Category')}${th('amount','KES','r')}</tr></thead>
-<tbody class="click">${rows.map(t=>`<tr data-act="edit" data-id="${t.id}"><td style="white-space:nowrap">${dNice(t.date)}</td><td>${esc(txTitle(t))}${t.code?`<br><small>${esc(t.code)}</small>`:''}</td><td>${esc(t.goalId?goalOf(t.goalId)?.name||'Goal':t.groupId?groupOf(t.groupId)?.name||'Group':t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi'):t.type==='interest'?'Ziidi':t.cat)}</td><td class="r">${txAmt(t)}</td></tr>`).join('')}</tbody>
+<tbody class="click">${rows.map(t=>`<tr data-act="edit" data-id="${t.id}"><td style="white-space:nowrap">${dNice(t.date)}</td><td>${esc(txTitle(t))}${t.code?`<br><small>${esc(t.code)}</small>`:''}</td><td>${esc(t.goalId?goalOf(t.goalId)?.name||'Goal':t.groupId?groupOf(t.groupId)?.name||'Group':t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':t.cat)}</td><td class="r">${txAmt(t)}</td></tr>`).join('')}</tbody>
 <tfoot><tr><td colspan="2">${rows.length} entries</td><td class="r in">In ${fmtN(inc)}</td><td class="r out">Out ${fmtN(exp)}</td></tr><tr><td colspan="3">Net, income minus expenses</td><td class="r ${inc-exp<0?'out':'in'}">${fmtN(inc-exp)}</td></tr></tfoot></table></div>
 ${rows.length?'':'<div class="empty" style="margin-top:12px">No transactions match these filters.</div>'}</section>`;
 }
@@ -397,7 +400,7 @@ function vGoal(id){
 <p class="small" style="margin:0 0 16px">${dLong(g.start)} → ${dLong(g.deadline)} · saving every ${FL[g.freq]}${g.notes?' · '+esc(g.notes):''}</p>
 <div class="ring"><svg viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="${Math.floor(s.pct*100)} percent saved"><circle cx="60" cy="60" r="48" fill="none" style="stroke:var(--line)" stroke-width="12"/><circle cx="60" cy="60" r="48" fill="none" style="stroke:var(--blue)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C*pct} ${C}" transform="rotate(-90 60 60)"/><text x="60" y="67" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-weight="700" font-size="22" style="fill:var(--ink)">${Math.floor(s.pct*100)}%</text></svg>
 <div><div class="num" style="font-size:26px;font-weight:700">${fmt(s.collected)}</div><p class="small" style="margin:0">collected of ${fmt(g.target)}${s.spent?` · ${fmt(s.spent)} spent · ${fmt(s.bal)} in hand`:''}</p><p style="margin:8px 0 0">${g.archived?'Archived':status(g,s)}</p>${stk>1?`<p class="small" style="margin:4px 0 0">Your streak: ${stk} ${FL[g.freq]}s in a row</p>`:''}</div></div>
-<div class="row" style="margin-top:16px"><button class="btn pri" data-act="gtx" data-type="save" data-id="${g.id}">Add contribution</button>${g.mode!=='group'?`<button class="btn" data-act="ziidi" data-goal="${g.id}">Save via Ziidi</button>`:''}<button class="btn" data-act="gtx" data-type="gspend" data-id="${g.id}">Spend</button><button class="btn" data-act="gtx" data-type="withdraw" data-id="${g.id}">Withdraw</button><button class="btn" data-act="share" data-id="${g.id}">Share summary</button></div></section>
+<div class="row" style="margin-top:16px"><button class="btn pri" data-act="gtx" data-type="save" data-id="${g.id}">Add contribution</button>${g.mode!=='group'?`<button class="btn" data-act="ziidi" data-goal="${g.id}">Save via Ziidi</button>`:''}<button class="btn" data-act="gtx" data-type="gspend" data-id="${g.id}">Spend</button><button class="btn" data-act="gtx" data-type="withdraw" data-id="${g.id}">Withdraw</button><button class="btn" data-act="share" data-id="${g.id}">Share summary</button>${grp?`<button class="btn" data-act="goalremind" data-id="${g.id}">Remind who’s behind</button>`:''}</div></section>
 ${grp?`<section class="band"><h2>Members</h2><div class="scroll"><table><thead><tr><th>Member</th><th class="r">Paid</th><th class="r">Owes</th><th class="r">Status</th></tr></thead><tbody>${s.members.map(m=>`<tr><td>${esc(m.name)}<br><small>${+m.share.toFixed(1)}% · next ${fmtN(m.next)}/${FL[g.freq]}</small></td><td class="r">${fmtN(m.paid)}</td><td class="r">${fmtN(m.owe)}</td><td class="r ${m.paid>=m.owe?'in':m.beh>1?'out':'in'}">${m.paid>=m.owe?'Done':m.beh>1?'−'+fmtN(m.beh)+(m.fine?`<br><small>fine ${fmtN(m.fine)}</small>`:''):'On track'}</td></tr>`).join('')}</tbody></table></div>${g.fine?`<p class="small">Late fine: ${fmt(g.fine)} per missed ${FL[g.freq]}.</p>`:''}</section>`:''}
 ${g.parts?.length?`<section class="band"><h2>Cost breakdown</h2><table><tbody>${g.parts.map(p=>`<tr><td>${esc(p.name)}</td><td class="r">${fmtN(p.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Planned total</td><td class="r">${fmtN(partsSum)}</td></tr></tfoot></table>${Math.round(partsSum)!==Math.round(g.target)?`<p class="small">Your target is ${fmt(g.target)}, which is ${fmt(Math.abs(g.target-partsSum))} ${g.target>partsSum?'above':'below'} the breakdown.</p>`:''}</section>`:''}
 <section class="band"><h2>Activity</h2>${s.tx.length?`<ul class="list">${[...s.tx].sort(byDate).map(txLi).join('')}</ul>`:'<p class="small">No contributions yet. Add the first one above.</p>'}
@@ -407,7 +410,7 @@ ${g.parts?.length?`<section class="band"><h2>Cost breakdown</h2><table><tbody>${
 function vCharts(){
   const months=[...new Set([today().slice(0,7),...S.tx.map(t=>mk(t.date))])].sort().reverse();
   const cm=F.cm||months[0],e=Object.entries(catTotals(cm,'expense')).sort((a,b)=>b[1]-a[1]),tot=e.reduce((a,x)=>a+x[1],0),c=monthStats(cm),rate=c.inc?c.sav/c.inc:0;
-  return`<section class="band"><h2>Income vs spending, last 6 months</h2><p class="small" style="margin-top:-6px"><span class="in">■ Income</span> &nbsp;<span class="out">■ Expenses</span> &nbsp;<span style="color:var(--blue)">■ Saved to goals</span></p><div class="fig" data-c="bars"><svg role="img" aria-label="Monthly income, expenses and savings"></svg></div></section>
+  return`${insightsHtml()}<section class="band"><h2>Income vs spending, last 6 months</h2><p class="small" style="margin-top:-6px"><span class="in">■ Income</span> &nbsp;<span class="out">■ Expenses</span> &nbsp;<span style="color:var(--blue)">■ Saved to goals</span></p><div class="fig" data-c="bars"><svg role="img" aria-label="Monthly income, expenses and savings"></svg></div></section>
 <section class="band two"><div><div class="row sp"><h2 style="margin:0">Where money went</h2><select id="cm" aria-label="Month" style="width:auto">${months.map(k=>`<option value="${k}" ${k===cm?'selected':''}>${mName(k)}</option>`).join('')}</select></div>
 ${tot?`<div class="fig" data-c="donut" data-a="${cm}" style="min-height:220px;margin-top:12px"><svg role="img" aria-label="Expenses by category"></svg></div><div class="legend">${e.map((x,i)=>`<div><b style="background:${PAL[i%PAL.length]}"></b><span>${esc(x[0])}</span><span class="amt">${fmtN(x[1])} <small>${Math.round(x[1]/tot*100)}%</small></span></div>`).join('')}</div>`:'<div class="empty" style="margin-top:12px">No expenses recorded in this month.</div>'}</div>
 <div><h2>Savings rate · ${mName(cm)}</h2><div class="panel"><div class="big num">${Math.round(rate*100)}%</div><p class="small" style="margin-bottom:0">of income moved into goals (${fmt(c.sav)} of ${fmt(c.inc)})</p></div>
@@ -418,6 +421,8 @@ function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sampl
   const catRow=(c,i,t)=>`<div class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span style="flex:1">${esc(c.name)}</span>${t==='expense'?`<input style="width:110px" inputmode="decimal" data-budget="${i}" value="${c.budget||''}" placeholder="Budget" aria-label="Monthly budget for ${esc(c.name)}">`:''}<button class="btn" data-act="delcat" data-i="${i}" data-t="${t}" aria-label="Remove ${esc(c.name)}">✕</button></div>`;
   return`<section class="band"><h2>Account</h2><div class="panel"><p style="margin-top:0">Signed in as <strong>${esc(meta.email||'')}</strong></p><p class="small" id="syncline">${esc(syncText())}</p>
 <div class="row"><button class="btn pri" data-act="syncnow">Sync now</button><button class="btn" data-act="lock">Lock now</button><button class="btn" data-act="changepin">Change PIN</button><button class="btn" data-act="biotoggle">${lock.cred?'Turn off Face ID':'Turn on Face ID'}</button><button class="btn danger" data-act="signout">Sign out</button></div></div></section>
+<section class="band"><h2>Debts and recurring entries</h2><div class="row"><a class="btn" href="#debts">Debts and loans</a><button class="btn" data-act="newrec">Add recurring entry</button></div>
+${S.recurring.length?`<ul class="list" style="margin-top:10px">${S.recurring.map(r=>`<li data-act="editrec" data-id="${r.id}" tabindex="0"><div><div>${esc(r.note||r.cat)}</div><small>${esc(r.cat)} · ${recLabel(r)}</small></div><span class="amt ${r.type==='income'?'in':'out'}">${r.type==='income'?'+':'−'}${fmtN(r.amount)}</span></li>`).join('')}</ul>`:'<p class="small">Rent, subscriptions or allowance that come every month can be added automatically.</p>'}</section>
 <section class="band"><h2>Profile</h2><div class="panel"><label for="pn" style="margin-top:0">Your name, used in group summaries</label><input id="pn" value="${esc(S.name)}" placeholder="e.g. John">
 <label for="pb">Starting wallet balance (KES)</label><input id="pb" inputmode="decimal" value="${S.startBal||''}" placeholder="0"><small>What you had before you started tracking here.</small><br><button class="btn pri" data-act="saveprof" style="margin-top:12px">Save profile</button></div></section>
 <section class="band"><h2>Categories and monthly budgets</h2><p class="small" style="margin-top:-6px">Give an expense category a budget to track it on Home. Leave empty for no budget.</p>
@@ -426,6 +431,102 @@ function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sampl
 <section class="band"><h2>Backup</h2><div class="panel"><p style="margin-top:0">Your data is saved on this phone and in your Akiba account, so you can sign in on another phone and carry on. Only you can see it. A backup file is extra insurance if you ever lose access to the account.</p>
 <p class="small">Last backup: ${S.lastBackup?dLong(S.lastBackup):'never'}</p><div class="row"><button class="btn pri" data-act="backup">Copy backup</button><button class="btn" data-act="restore">Restore</button><button class="btn" data-act="csv">Copy for Excel</button></div></div></section>
 <section class="band"><h2>Data</h2><div class="row">${hasSample?'<button class="btn" data-act="clearsample">Remove sample data</button>':'<button class="btn" data-act="sample">Load sample data</button>'}<button class="btn danger" data-act="reset">Erase everything</button></div></section>`}
+
+const waNum=p=>{let d=String(p||'').replace(/\D/g,'');if(!d)return'';if(d.startsWith('0'))d='254'+d.slice(1);else if(d.length===9)d='254'+d;return d};
+const waLink=(p,t)=>`https://wa.me/${waNum(p)}?text=${encodeURIComponent(t)}`;
+const first=n=>String(n||'').split(' ')[0];
+function remindModal(title,items,groupText){openModal(`<div class="row sp"><h2 style="margin:0">${esc(title)}</h2><button class="btn" data-act="close">Close</button></div>
+${items.length?`<p class="small">Tap Send to open WhatsApp with a reminder for that person.${items.some(i=>!i.phone)?' Add phone numbers (Edit group) to open their chat directly.':''}</p>${items.map(i=>`<div class="row sp" style="padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap"><div><div>${esc(i.name)}</div><small>${esc(i.line)}</small></div><a class="btn" href="${waLink(i.phone,i.text)}" target="_blank" rel="noopener">Send</a></div>`).join('')}`:'<p>Nobody is behind right now.</p>'}
+${groupText&&items.length?`<h3>Or one message for the group chat</h3><textarea id="shtxt" style="min-height:170px" aria-label="Group message">${esc(groupText)}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="copyshare">Copy</button><a class="btn" id="wa" href="${waLink('',groupText)}" target="_blank" rel="noopener">Open WhatsApp</a></div>`:''}`);
+  if($('#shtxt'))$('#shtxt').oninput=e=>{$('#wa').href=waLink('',e.target.value)}}
+const payNote=()=>S.pochiNumber?` You can send it to Pochi la Biashara ${S.pochiNumber}${S.name?' ('+S.name+')':''}.`:'';
+function groupRemind(id){const g=groupOf(id),s=grStat(g),mo=new Date().toLocaleDateString('en-GB',{month:'long'});
+  const owing=g.members.filter(m=>m.id!=='me'&&(s.mpaid[m.id]||0)<g.contrib).map(m=>{const o=g.contrib-(s.mpaid[m.id]||0);return{name:m.name,phone:m.phone,line:'Owes '+fmt(o)+' for '+mo,amount:o,text:`Hi ${first(m.name)}, a friendly reminder from ${g.name}: the ${mo} contribution is ${fmt(g.contrib)} and ${fmt(o)} is still outstanding.${payNote()} Thank you!`}});
+  remindModal('Remind who owes',owing,`*${g.name}*: ${mo} contributions (${fmt(g.contrib)} each)\nStill to pay:\n`+owing.map(o=>`• ${o.name}: ${fmtN(o.amount)}`).join('\n')+`\n${payNote().trim()}\nThank you all!`)}
+function goalRemind(id){const g=goalOf(id),s=gstat(g),gr=groupOf(g.groupId);
+  const behind=s.members.filter(m=>m.id!=='me'&&m.beh>1&&m.paid<m.owe).map(m=>({name:m.name,phone:gr?.members.find(x=>x.id===m.id)?.phone,line:`Behind by ${fmt(m.beh)}`,amount:m.beh,text:`Hi ${first(m.name)}, a quick reminder about ${g.name}${gr?' ('+gr.name+')':''}: you’re ${fmt(m.beh)} behind. To finish on time, it’s about ${fmt(m.next)} per ${FL[g.freq]} from now.${payNote()} Thank you!`}));
+  remindModal('Remind who’s behind',behind,`*${g.name}*: ${Math.floor(s.pct*100)}% saved (${fmt(s.collected)} of ${fmt(g.target)})\nBehind:\n`+behind.map(o=>`• ${o.name}: ${fmtN(o.amount)}`).join('\n')+`\n${payNote().trim()}`)}
+function budgetNote(cat,added){const b=S.cats.expense.find(c=>c.name===cat);if(!b||!b.budget)return;const sp=catTotals(today().slice(0,7),'expense')[cat]||0,before=sp-added;
+  if(sp>b.budget&&before<=b.budget)toast(`Over budget on ${cat}: ${fmtN(sp)} of ${fmtN(b.budget)}`,4000);
+  else if(sp>=b.budget*.8&&before<b.budget*.8)toast(`${cat} is at ${Math.round(sp/b.budget*100)}% of its budget`,4000)}
+function budgetAlerts(){const cm=today().slice(0,7),sp=catTotals(cm,'expense'),now=new Date(),left=new Date(now.getFullYear(),now.getMonth()+1,0).getDate()-now.getDate();
+  return S.cats.expense.filter(b=>b.budget>0&&(sp[b.name]||0)>=b.budget*.8).map(b=>{const v=sp[b.name]||0;return v>b.budget?`You’re <strong>${fmt(v-b.budget)} over</strong> your ${esc(b.name)} budget.`:`${esc(b.name)} is at <strong>${Math.round(v/b.budget*100)}%</strong> of its budget with ${left} day${left===1?'':'s'} left.`})}
+function insightsHtml(){const[pm,cm]=lastMonths(2),c=monthStats(cm),p=monthStats(pm);if(!c.exp&&!p.exp)return'';
+  const now=new Date(),day=now.getDate(),dim=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),proj=c.exp/day*dim;
+  const cc=catTotals(cm,'expense'),pc=catTotals(pm,'expense');
+  const ch=[...new Set([...Object.keys(cc),...Object.keys(pc)])].map(k=>[k,(cc[k]||0)-(pc[k]||0)]).filter(x=>Math.abs(x[1])>=1).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,5);
+  const pay={};for(const t of S.tx)if(t.type==='expense'&&!t.linked&&mk(t.date)===cm){const k=payeeKey(t.note)?tcase(payeeKey(t.note)):t.cat||'Other';pay[k]=(pay[k]||0)+t.amount}
+  const top=Object.entries(pay).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const ms4=lastMonths(4),reg={};for(const t of S.tx)if(t.type==='expense'&&!t.linked&&ms4.includes(mk(t.date))){const k=payeeKey(t.note);if(!k)continue;const r=reg[k]=reg[k]||{m:new Set(),sum:0};r.m.add(mk(t.date));r.sum+=t.amount}
+  const regular=Object.entries(reg).filter(([,v])=>v.m.size>=3).map(([k,v])=>[tcase(k),v.sum/v.m.size]).sort((a,b)=>b[1]-a[1]).slice(0,6);
+  const row=(a,b,cl='')=>`<div class="row sp" style="padding:7px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap"><span>${esc(a)}</span><span class="amt ${cl}">${b}</span></div>`;
+  return`<section class="band"><h2>${mName(cm)} so far</h2><div class="panel"><p style="margin:0">You’ve spent <strong>${fmt(c.exp)}</strong> in ${day} day${day===1?'':'s'}. At this pace that’s about <strong>${fmt(proj)}</strong> by the end of the month${p.exp?`, against ${fmt(p.exp)} in all of ${mName(pm)}`:''}.</p>${cc['Transaction fees']?`<p class="small" style="margin:8px 0 0">M-Pesa fees so far: ${fmt(cc['Transaction fees'])}.</p>`:''}</div>
+<div class="two" style="margin-top:8px">${ch.length?`<div><h3>Change by category</h3><p class="small" style="margin-top:-4px">This month so far, compared with all of ${mName(pm)}.</p>${ch.map(([k,d])=>row(k,(d>0?'+':'−')+fmtN(Math.abs(d)),d>0?'out':'in')).join('')}</div>`:''}
+${top.length?`<div><h3>Where most of it went</h3><p class="small" style="margin-top:-4px">Biggest payees this month.</p>${top.map(([k,v])=>row(k,fmtN(v))).join('')}</div>`:''}</div>
+${regular.length?`<h3>Regular costs</h3><p class="small" style="margin-top:-4px">Paid in at least 3 of the last 4 months.</p>${regular.map(([k,v])=>row(k,'≈ '+fmtN(v)+' a month')).join('')}`:''}</section>`}
+
+/* debts and loans */
+const debtTx=d=>S.tx.filter(t=>t.debtId===d.id);
+function debtStat(d){const paid=debtTx(d).filter(t=>t.loanKind==='repay').reduce((a,t)=>a+t.amount,0),left=Math.max(0,d.amount-paid),days=d.due?dd(today(),d.due):null;return{paid,left,days,done:left<=0}}
+function debtCard(d){const s=debtStat(d),owe=d.dir==='owe';return`<div class="card" data-act="editdebt" data-id="${d.id}" tabindex="0"><div class="row sp"><strong>${esc(d.person)}</strong><span class="amt ${s.done?'in':owe?'out':''}">${s.done?'Settled':fmt(s.left)+' left'}</span></div>
+<p class="small" style="margin:4px 0 8px">${owe?'You borrowed':'You lent'} ${fmt(d.amount)} on ${dNice(d.date)}${d.note?' · '+esc(d.note):''}</p><div class="bar"><i style="width:${Math.min(100,s.paid/d.amount*100)}%"></i></div>
+${!s.done&&d.due?`<p class="small ${s.days<0?'out':''}" style="margin:8px 0 0">${s.days<0?`Overdue by ${-s.days} day${s.days===-1?'':'s'}`:s.days===0?'Due today':`Due ${dNice(d.due)} (${s.days} day${s.days===1?'':'s'})`}</p>`:''}
+${s.done?'':`<div class="row" style="margin-top:10px"><button class="btn" data-act="repay" data-id="${d.id}">Record repayment</button>${owe?'':`<button class="btn" data-act="dremind" data-id="${d.id}">Remind</button>`}</div>`}</div>`}
+function vDebts(){const open=S.debts.filter(d=>!debtStat(d).done),done=S.debts.filter(d=>debtStat(d).done),sum=dir=>open.filter(d=>d.dir===dir).reduce((a,d)=>a+debtStat(d).left,0);
+  return`<section class="band"><a href="#home" class="small">← Home</a><div class="row sp" style="margin:8px 0 4px"><h2 style="margin:0">Debts and loans</h2><button class="btn pri" data-act="newdebt">Add</button></div>
+<div class="grid3"><div><p class="lbl">You owe</p><div class="num out">${fmtS(sum('owe'))}</div></div><div><p class="lbl">Owed to you</p><div class="num in">${fmtS(sum('owed'))}</div></div><div><p class="lbl">Net</p><div class="num">${fmtS(sum('owed')-sum('owe'))}</div></div></div></section>
+<section class="band"><h2>You owe</h2>${open.filter(d=>d.dir==='owe').map(debtCard).join('')||'<p class="small">Nothing. Nice.</p>'}</section>
+<section class="band"><h2>Owed to you</h2>${open.filter(d=>d.dir==='owed').map(debtCard).join('')||'<p class="small">Nobody owes you anything.</p>'}
+${done.length?`<details style="margin-top:16px"><summary class="btn">Settled (${done.length})</summary><div style="margin-top:10px">${done.map(debtCard).join('')}</div></details>`:''}</section>`}
+function debtForm(d={}){const isNew=!d.id;let dir=d.dir||'owe';const open=isNew?null:debtTx(d).find(t=>t.loanKind==='open');
+  openModal(`<form id="df"><div class="row sp"><h2 style="margin:0">${isNew?'New debt':'Edit debt'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<div class="seg" id="dseg" style="margin-top:12px"><button type="button" data-d="owe" class="${dir==='owe'?'on':''}">I borrowed</button><button type="button" data-d="owed" class="${dir==='owed'?'on':''}">I lent</button></div>
+<label for="dp">Who</label><input id="dp" required value="${esc(d.person||'')}" placeholder="e.g. Brian, or Fuliza">
+<label for="da">Amount (KES)</label><input id="da" inputmode="decimal" required value="${d.amount||''}">
+<div class="half"><div><label for="dt">Date</label><input id="dt" type="date" value="${d.date||today()}" required></div><div><label for="ddue">Due by (optional)</label><input id="ddue" type="date" value="${d.due||''}"></div></div>
+<label for="dph">Their phone, for WhatsApp reminders (optional)</label><input id="dph" inputmode="tel" value="${esc(d.phone||'')}" placeholder="07…">
+<label for="dn">Note</label><input id="dn" value="${esc(d.note||'')}" placeholder="Optional">
+<label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)"><input type="checkbox" id="dw" style="width:22px;min-height:22px" ${!open||!open.offWallet?'checked':''}> The money went through my M-Pesa</label>
+<div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${isNew?'':`<button type="button" class="btn danger" data-act="deldebt" data-id="${d.id}">Delete</button>`}</div></form>`);
+  $('#dseg').onclick=e=>{const b=e.target.closest('button');if(!b)return;dir=b.dataset.d;$('#dseg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};
+  $('#df').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#da').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
+    const rec={dir,person:$('#dp').value.trim(),amount,date:$('#dt').value||today(),due:$('#ddue').value||'',phone:$('#dph').value.trim(),note:$('#dn').value.trim(),updated:Date.now()};
+    let debt=d;if(isNew){debt={id:uid(),owner:S.owner,created:Date.now(),...rec};S.debts.push(debt)}else Object.assign(d,rec);
+    const flow=dir==='owe'?'in':'out',tx={type:'loan',loanKind:'open',flow,amount,date:rec.date,debtId:debt.id,offWallet:!$('#dw').checked,note:'',cat:'',updated:Date.now()};
+    if(open)Object.assign(open,tx);else S.tx.push({id:uid(),owner:S.owner,created:Date.now(),...tx});
+    save();closeModal();if(V.tab!=='debts')go('debts');else render();toast(isNew?'Debt added':'Debt updated')}}
+function repayForm(id){const d=S.debts.find(x=>x.id===id),s=debtStat(d),owe=d.dir==='owe';
+  openModal(`<form id="rf2"><div class="row sp"><h2 style="margin:0">${owe?'You repaid':'They repaid'}</h2><button type="button" class="btn" data-act="close">Close</button></div><p class="small">${esc(d.person)} · ${fmt(s.left)} left</p>
+<label for="ra">Amount (KES)</label><input id="ra" inputmode="decimal" required value="${s.left}"><label for="rd">Date</label><input id="rd" type="date" value="${today()}" required>
+<label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)"><input type="checkbox" id="rw" style="width:22px;min-height:22px" checked> Paid through my M-Pesa</label>
+<button class="btn pri wide">Save</button></form>`);
+  $('#rf2').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#ra').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
+    S.tx.push({id:uid(),type:'loan',loanKind:'repay',flow:owe?'out':'in',amount,date:$('#rd').value||today(),debtId:id,offWallet:!$('#rw').checked,note:'',cat:'',owner:S.owner,created:Date.now()});
+    save();closeModal();render();toast(debtStat(d).done?'Settled. Nice!':'Repayment saved')};setTimeout(()=>$('#ra')?.select(),60)}
+function debtRemind(id){const d=S.debts.find(x=>x.id===id),s=debtStat(d);
+  const text=`Hi ${first(d.person)}, just a friendly reminder about the ${fmt(d.amount)} I lent you on ${dLong(d.date)}. ${fmt(s.left)} is still outstanding${d.due?`, due ${dLong(d.due)}`:''}. Thank you!`;
+  remindModal('Remind '+d.person,[{name:d.person,phone:d.phone,line:fmt(s.left)+' left',text}],'')}
+
+/* recurring entries */
+function advance(date,r){if(r.freq==='weekly')return addDays(date,7);const x=new Date(date+'T00:00');const y=x.getFullYear(),m=x.getMonth()+1,dim=new Date(y,m+1,0).getDate();return iso(new Date(y,m,Math.min(r.day||x.getDate(),dim)))}
+function runRecurring(){let n=0;const td=today();for(const r of S.recurring||[]){if(r.paused)continue;let guard=0;
+  while(r.next&&r.next<=td&&guard++<60){const id='r_'+r.id+'_'+r.next;if(!S.tx.some(t=>t.id===id)){S.tx.push({id,type:r.type,amount:r.amount,cat:r.cat,note:r.note,date:r.next,recurId:r.id,owner:S.owner,created:Date.now()});n++}r.next=advance(r.next,r)}}
+  if(n){save();if(!document.body.classList.contains('locked'))render();toast(`Added ${n} recurring entr${n===1?'y':'ies'}`)}}
+function recurForm(r={}){const isNew=!r.id;let type=r.type||'expense';
+  const catOpts=()=>(type==='income'?S.cats.income:S.cats.expense).map(c=>`<option ${r.cat===c.name?'selected':''}>${esc(c.name)}</option>`).join('');
+  openModal(`<form id="rcf"><div class="row sp"><h2 style="margin:0">${isNew?'New recurring entry':'Edit recurring entry'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<div class="seg" id="rseg" style="margin-top:12px"><button type="button" data-t="expense" class="${type==='expense'?'on':''}">Expense</button><button type="button" data-t="income" class="${type==='income'?'on':''}">Income</button></div>
+<label for="rn">What is it?</label><input id="rn" required value="${esc(r.note||'')}" placeholder="e.g. Room rent, Netflix, Allowance">
+<label for="ra2">Amount (KES)</label><input id="ra2" inputmode="decimal" required value="${r.amount||''}">
+<label for="rc">Category</label><select id="rc">${catOpts()}</select>
+<div class="half"><div><label for="rf">Repeats</label><select id="rf"><option value="monthly" ${r.freq!=='weekly'?'selected':''}>Every month</option><option value="weekly" ${r.freq==='weekly'?'selected':''}>Every week</option></select></div><div><label for="rnx">Next one on</label><input id="rnx" type="date" required value="${r.next||today()}"></div></div>
+<small>Akiba adds it automatically on that date. If it already happened today, it’s added straight away.</small>
+<div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${isNew?'':`<button type="button" class="btn" data-act="pauserec" data-id="${r.id}">${r.paused?'Resume':'Pause'}</button><button type="button" class="btn danger" data-act="delrec" data-id="${r.id}">Delete</button>`}</div></form>`);
+  $('#rseg').onclick=e=>{const b=e.target.closest('button');if(!b)return;type=b.dataset.t;$('#rseg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));$('#rc').innerHTML=catOpts()};
+  $('#rcf').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#ra2').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');const next=$('#rnx').value||today();
+    const rec={type,amount,cat:$('#rc').value,note:$('#rn').value.trim(),freq:$('#rf').value,next,day:+next.slice(8,10),updated:Date.now()};
+    if(isNew)S.recurring.push({id:uid(),owner:S.owner,created:Date.now(),...rec});else Object.assign(r,rec);save();closeModal();render();toast('Saved');runRecurring()}}
+const recLabel=r=>`${fmt(r.amount)} · ${r.freq==='weekly'?'every week':'every month'} · ${r.paused?'paused':'next '+dNice(r.next)}`;
 
 function pochiCheck(){const lt=latestWith('pbal'),sn=lt?{amount:lt.pbal}:S.pochiSeen;if(!sn)return null;const t=lt||S.tx.find(x=>x.id===sn.txId);if(!t)return null;
   const before=x=>notAfter(x,t);
@@ -440,14 +541,15 @@ ${c?`<p class="small" style="margin:8px 0 0">M-Pesa showed ${fmt(c.amount)} afte
 ${Math.abs(other)>=1?`<p class="small" style="margin:4px 0 0">${fmt(other)} of it isn’t assigned to a group.</p>`:''}
 <div class="row" style="margin-top:14px"><button class="btn pri" data-act="gpay">Record payment</button><button class="btn" data-act="gpaste">Paste Pochi SMS</button><button class="btn" data-act="xfer">Move money</button></div></section>
 <section class="band"><div class="row sp"><h2>Groups you manage</h2><button class="btn" data-act="newgroup">New group</button></div>${gs.length?gs.map(groupCard).join(''):'<div class="empty">Add a group you’re treasurer for, like a chama, a trip or a committee. You’ll record members’ payments, the group’s spending and its goals.</div>'}</section>
-<section class="band"><h2>Pochi settings</h2><label for="pst" style="margin-top:0">Other money in Pochi that isn’t any group’s (KES)</label><div class="row" style="flex-wrap:nowrap"><input id="pst" inputmode="decimal" value="${S.pochiStart||''}" placeholder="0"><button class="btn" data-act="savepst">Save</button></div><small>Use this so Akiba’s Pochi total matches your M-Pesa Pochi balance.</small></section>`}
+<section class="band"><h2>Pochi settings</h2><label for="pst" style="margin-top:0">Other money in Pochi that isn’t any group’s (KES)</label><div class="row" style="flex-wrap:nowrap"><input id="pst" inputmode="decimal" value="${S.pochiStart||''}" placeholder="0"><button class="btn" data-act="savepst">Save</button></div><small>Use this so Akiba’s Pochi total matches your M-Pesa Pochi balance.</small>
+<label for="pnum">Your Pochi number, shown in reminders (optional)</label><div class="row" style="flex-wrap:nowrap"><input id="pnum" inputmode="tel" value="${esc(S.pochiNumber||'')}" placeholder="07…"><button class="btn" data-act="savepnum">Save</button></div></section>`}
 function vGroup(id){const g=groupOf(id);if(!g)return'<section class="band"><p>That group no longer exists.</p><a class="btn" href="#groups">Back to groups</a></section>';
   const s=grStat(g),goals=S.goals.filter(x=>x.groupId===id);
   return`<section class="band"><a href="#groups" class="small">← All groups</a>
 <div class="row sp" style="margin:8px 0 4px"><h2 style="margin:0">${esc(g.name)}</h2><span class="chip">${g.members.length} members</span></div>
 <p class="lbl">Money held for this group</p><div class="big num ${s.bal<0?'out':''}">${fmt(s.bal)}</div>
 <div class="grid3"><div><p class="lbl">In · this month</p><div class="num in">${fmtS(s.minn)}</div></div><div><p class="lbl">Out · this month</p><div class="num out">${fmtS(s.mout)}</div></div><div><p class="lbl">All-time in</p><div class="num">${fmtS(s.inn)}</div></div></div>
-<div class="row" style="margin-top:14px"><button class="btn pri" data-act="gtx" data-type="save" data-gr="${id}">Record payment</button><button class="btn" data-act="gtx" data-type="gspend" data-gr="${id}">Record expense</button><button class="btn" data-act="gtx" data-type="withdraw" data-gr="${id}">Refund</button><button class="btn" data-act="grshare" data-id="${id}">Share statement</button></div></section>
+<div class="row" style="margin-top:14px"><button class="btn pri" data-act="gtx" data-type="save" data-gr="${id}">Record payment</button><button class="btn" data-act="gtx" data-type="gspend" data-gr="${id}">Record expense</button><button class="btn" data-act="gtx" data-type="withdraw" data-gr="${id}">Refund</button><button class="btn" data-act="grshare" data-id="${id}">Share statement</button>${g.contrib?`<button class="btn" data-act="grremind" data-id="${id}">Remind who owes</button>`:''}</div></section>
 <section class="band"><h2>Members</h2><div class="scroll"><table><thead><tr><th>Member</th><th class="r">This month</th><th class="r">All time</th>${g.contrib?'<th class="r">Status</th>':''}</tr></thead><tbody class="click">${g.members.map(m=>{const mp=s.mpaid[m.id]||0;return`<tr data-act="member" data-gr="${id}" data-id="${m.id}"><td>${esc(m.name)}</td><td class="r">${fmtN(mp)}</td><td class="r">${fmtN(s.paid[m.id]||0)}</td>${g.contrib?`<td class="r ${mp>=g.contrib?'in':'out'}">${mp>=g.contrib?'Paid':'Owes '+fmtN(g.contrib-mp)}</td>`:''}</tr>`}).join('')}</tbody></table></div>
 <p class="small">Tap a member for their statement.${g.contrib?` Monthly contribution: ${fmt(g.contrib)} each.`:''}</p></section>
 <section class="band"><div class="row sp"><h2>Goals</h2><button class="btn" data-act="newgoal" data-gr="${id}">New goal</button></div>${goals.length?goals.map(goalCard).join(''):'<p class="small">No goals yet. Add one for something the group is saving towards, like a trip or an event.</p>'}</section>
@@ -470,14 +572,14 @@ function memberModal(grid,mid){const g=groupOf(grid),m=g?.members.find(x=>x.id==
 function groupForm(g={}){const isNew=!g.id,others=(g.members||[]).filter(m=>m.id!=='me'),meIn=isNew||(g.members||[]).some(m=>m.id==='me');
   openModal(`<form id="grf"><div class="row sp"><h2 style="margin:0">${isNew?'New group':'Edit group'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
 <label for="grn">Group name</label><input id="grn" required value="${esc(g.name||'')}" placeholder="e.g. Campus chama">
-<label for="grm">Members, one per line</label><textarea id="grm" style="min-height:150px" placeholder="Lorence Obafial&#10;Brian Otieno&#10;Aisha">${esc(others.map(m=>m.name).join('\n'))}</textarea>
+<label for="grm">Members, one per line</label><textarea id="grm" style="min-height:150px" placeholder="Lorence Obafial, 0712345678&#10;Brian Otieno&#10;Aisha">${esc(others.map(m=>m.name+(m.phone?', '+m.phone:'')).join('\n'))}</textarea><small>Add a phone number after a name to send WhatsApp reminders straight to them.</small>
 <label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)"><input type="checkbox" id="grme" style="width:22px;min-height:22px" ${meIn?'checked':''}> I’m a member too, not only the treasurer</label>
 <label for="grc">Monthly contribution per member (KES, optional)</label><input id="grc" inputmode="decimal" value="${g.contrib||''}">
 <label for="gro">Money you already hold for this group (KES)</label><input id="gro" inputmode="decimal" value="${g.opening||''}" placeholder="0"><small>Its balance in Pochi from before you started using Akiba.</small>
 <button class="btn pri" style="width:100%;margin-top:16px">${isNew?'Create group':'Save changes'}</button></form>`);
-  $('#grf').onsubmit=e=>{e.preventDefault();const names=[...new Set($('#grm').value.split('\n').map(l=>l.trim()).filter(Boolean))],me=$('#grme').checked;
+  $('#grf').onsubmit=e=>{e.preventDefault();const lines=$('#grm').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=l.match(/^(.*?)(?:\s*[,;]?\s*(\+?\d[\d\s]{8,14}\d))?$/);return{n:(m[1]||l).replace(/[,;\s]+$/,'').trim(),ph:(m[2]||'').replace(/\s/g,'')}}).filter(x=>x.n),seen=new Set(),uniq=lines.filter(x=>!seen.has(normName(x.n))&&seen.add(normName(x.n))),names=uniq.map(x=>x.n),me=$('#grme').checked;
     if(!names.length&&!me)return toast('Add at least one member');
-    const members=[...(me?[{id:'me',name:S.name||'Me'}]:[]),...names.map(n=>({id:others.find(o=>normName(o.name)===normName(n))?.id||uid(),name:n}))];
+    const members=[...(me?[{id:'me',name:S.name||'Me'}]:[]),...uniq.map(x=>({id:others.find(o=>normName(o.name)===normName(x.n))?.id||uid(),name:x.n,phone:x.ph||undefined}))];
     const gone=(g.members||[]).filter(o=>!members.some(m=>m.id===o.id)&&S.tx.some(t=>t.groupId===g.id&&t.memberId===o.id));
     if(gone.length)return toast(`${gone.map(x=>x.name).join(', ')} ${gone.length>1?'have':'has'} payments recorded, so can’t be removed`,4000);
     const rec={name:$('#grn').value.trim(),members,contrib:parseFloat($('#grc').value.replace(/,/g,''))||0,opening:parseFloat($('#gro').value.replace(/,/g,''))||0,updated:Date.now()};
@@ -560,12 +662,12 @@ line(s){const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;const ms=lastMon
 function render(){
   ros.forEach(r=>r.disconnect());ros=[];
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===V.tab));
-  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore}[V.tab]();
+  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore,debts:vDebts}[V.tab]();
   m.querySelectorAll('.fig[data-c]').forEach(f=>{const s=f.querySelector('svg'),fn=CH[f.dataset.c],a=f.dataset.a;const ro=new ResizeObserver(()=>fn(s,a));ro.observe(s);ros.push(ro)});
   bindView();
   $('#note').hidden=!(S.tx.some(t=>t.sample)||S.goals.some(g=>g.sample));
 }
-const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:{tab:['home','money','goals','groups','charts','more'].includes(h)?h:'home'};
+const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:{tab:['home','money','goals','groups','charts','more','debts'].includes(h)?h:'home'};
 function route(){V=view(location.hash.slice(1));render();window.scrollTo(0,0)}
 function go(h){if(location.hash==='#'+h)route();else{try{location.hash=h}catch(e){}if(location.hash!=='#'+h){V=view(h);render()}}}
 function bindView(){
@@ -657,6 +759,7 @@ ${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select
 <div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional" autocapitalize="characters"></div></div>
 <label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="${type==='expense'?'e.g. Lunch at campus':'Optional'}">
 ${t.id||type==='income'||(gm&&gr&&type==='save')?'':feeHtml(o.fee)}
+${!t.id&&!gm&&!o.paste?`<label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)"><input type="checkbox" id="frep" style="width:22px;min-height:22px"> Repeat this every month</label>`:''}
 <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
   let seenBal=o.pochiBal;const sm={fee:o.fee,mbal:o.mpesaBal,time:o.time,date0:o.date};
   const read=()=>({amount:$('#fa').value,date:$('#fd').value,note:$('#fn').value,code:$('#fcode').value});
@@ -683,7 +786,8 @@ ${t.id||type==='income'||(gm&&gr&&type==='save')?'':feeHtml(o.fee)}
     const rec={id:t.id||uid(),type,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:$('#fcat')?.value||'',goalId:gid2,groupId:gm?(gr2?.id||g2?.groupId):undefined,memberId:type==='gspend'?undefined:memberId,owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
     const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);learnCat(rec);
     if(!t.id){sm.pbal=seenBal;afterSmsSave(rec,sm)}
-    save();closeModal();render();toast('Saved');if(g2&&type==='save')checkMs(g2)};
+    if($('#frep')?.checked){const r={id:uid(),type,amount,cat:rec.cat,note:rec.note||rec.cat,freq:'monthly',day:+rec.date.slice(8,10),owner:S.owner,created:Date.now()};r.next=advance(rec.date,r);rec.recurId=r.id;S.recurring.push(r)}
+    save();closeModal();render();toast($('#frep')?.checked?'Saved. It will repeat monthly.':'Saved');if(type==='expense')setTimeout(()=>budgetNote(rec.cat,ex?0:amount),2300);if(g2&&type==='save')checkMs(g2)};
   if(!o.paste)setTimeout(()=>$('#fa')?.focus(),60);
 }
 
@@ -788,6 +892,18 @@ document.addEventListener('click',async e=>{
   else if(a==='member')memberModal(b.dataset.gr,id);
   else if(a==='grshare')grShare(id);
   else if(a==='mpesafix'){const c=mpesaCheck();if(c&&await ask(`Change your starting wallet balance by ${fmt(-c.diff)} so Akiba matches M-Pesa? Only do this once you’ve recorded everything up to that message.`,'Make it match')){S.startBal=(+S.startBal||0)-c.diff;save();render();toast('Wallet matched to M-Pesa')}}
+  else if(a==='grremind')groupRemind(id);
+  else if(a==='goalremind')goalRemind(id);
+  else if(a==='savepnum'){S.pochiNumber=$('#pnum').value.trim();save();toast('Saved')}
+  else if(a==='newdebt')debtForm();
+  else if(a==='editdebt')debtForm(S.debts.find(d=>d.id===id));
+  else if(a==='repay')repayForm(id);
+  else if(a==='dremind')debtRemind(id);
+  else if(a==='deldebt'){if(await ask('Delete this debt and its repayments?','Delete')){S.debts=S.debts.filter(d=>d.id!==id);S.tx=S.tx.filter(t=>t.debtId!==id);save();closeModal();render();toast('Deleted')}}
+  else if(a==='newrec')recurForm();
+  else if(a==='editrec')recurForm(S.recurring.find(r=>r.id===id));
+  else if(a==='pauserec'){const r=S.recurring.find(x=>x.id===id);r.paused=!r.paused;if(!r.paused&&r.next<today())r.next=today();save();closeModal();render();toast(r.paused?'Paused':'Resumed');runRecurring()}
+  else if(a==='delrec'){if(await ask('Stop this recurring entry? Entries already added stay.','Delete')){S.recurring=S.recurring.filter(r=>r.id!==id);save();closeModal();render()}}
   else if(a==='savepst'){S.pochiStart=parseFloat($('#pst').value.replace(/,/g,''))||0;save();render();toast('Saved')}
   else if(a==='pochifix'){const c=pochiCheck();if(c&&await ask(`Change “other money in Pochi” by ${fmt(-c.diff)} so Akiba matches M-Pesa? Only do this once you’ve recorded every payment.`,'Make it match')){S.pochiStart=(+S.pochiStart||0)-c.diff;save();render();toast('Pochi balance matched')}}
   else if(a==='editgoal')goalForm(goalOf(id));

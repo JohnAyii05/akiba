@@ -120,7 +120,7 @@ body.locked main,body.locked .tabs,body.locked .note{display:none}
 <button data-tab="money"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>Money</button>
 <button data-tab="goals"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Goals</button>
 <button data-tab="groups"><svg viewBox="0 0 24 24"><path d="M16 20v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1"/><circle cx="9" cy="8" r="3.5"/><path d="M22 20v-1a4 4 0 0 0-3-3.9M16 4.5a3.5 3.5 0 0 1 0 7"/></svg>Groups</button>
-<button data-tab="charts"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Charts</button>
+<button data-tab="business"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>Business</button>
 <button data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
 </nav>
 <div class="modal" id="modal" hidden><div class="sheet" role="dialog" aria-modal="true" id="mbody"></div></div>
@@ -269,7 +269,7 @@ async function boot(){
   showGate('lock')}
 
 const isMe=t=>(t.memberId||'me')==='me';
-const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'||t.dir==='toZiidi'?-t.amount:t.amount):t.type==='loan'&&!t.offWallet?(t.flow==='in'?t.amount:-t.amount):0;
+const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'||t.dir==='toZiidi'?-t.amount:t.amount):t.type==='loan'&&!t.offWallet?(t.flow==='in'?t.amount:-t.amount):t.type==='bpay'&&t.method!=='cash'?t.amount:t.type==='bexp'&&t.method!=='cash'?-t.amount:0;
 /* Pochi: group money the treasurer holds. Group payments, refunds and expenses move it; transfers move money between M-Pesa and Pochi. */
 const pochiDelta=t=>t.type==='xfer'?(t.dir==='toPochi'?t.amount:t.dir==='toPersonal'?-t.amount:0):t.groupId?(t.type==='save'?t.amount:t.type==='withdraw'||t.type==='gspend'?-t.amount:0):0;
 /* Ziidi: savings in the Ziidi money market fund. Deposits, withdrawals, goal savings made through Ziidi, and interest. */
@@ -287,7 +287,7 @@ function grStat(gr){const tx=S.tx.filter(t=>t.groupId===gr.id),cm=today().slice(
   return{tx,bal:(+gr.opening||0)+inn-out,inn,out,minn,mout,paid,mpaid}}
 function syncGoalMembers(gr){if(!gr)return;for(const g of S.goals.filter(x=>x.groupId===gr.id)){const sh=g.shares||{},fixed=gr.members.filter(m=>sh[m.id]!=null).reduce((a,m)=>a+sh[m.id],0),free=gr.members.filter(m=>sh[m.id]==null).length;
   g.mode='group';g.members=gr.members.map(m=>({id:m.id,name:m.name,share:sh[m.id]??(free?Math.max(0,100-fixed)/free:0)}))}}
-function migrate(d){d.inbox=Array.isArray(d.inbox)?d.inbox:[];d.unread=Array.isArray(d.unread)?d.unread:[];d.groups=Array.isArray(d.groups)?d.groups:[];d.debts=Array.isArray(d.debts)?d.debts:[];d.recurring=Array.isArray(d.recurring)?d.recurring:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
+function migrate(d){d.customers=Array.isArray(d.customers)?d.customers:[];d.bizCats=Array.isArray(d.bizCats)&&d.bizCats.length?d.bizCats:['Stock','Transport','Packaging','Rent','Airtime & data','Wages','Other'];d.inbox=Array.isArray(d.inbox)?d.inbox:[];d.unread=Array.isArray(d.unread)?d.unread:[];d.groups=Array.isArray(d.groups)?d.groups:[];d.debts=Array.isArray(d.debts)?d.debts:[];d.recurring=Array.isArray(d.recurring)?d.recurring:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
   for(const g of d.goals||[])if(g.mode==='group'&&!g.groupId){const gr={id:uid(),name:g.name,members:(g.members||[]).map(m=>({id:m.id,name:m.name})),contrib:0,opening:0,owner:'me',created:Date.now(),sample:g.sample||undefined};
     d.groups.push(gr);g.groupId=gr.id;g.shares=g.equal===false?Object.fromEntries((g.members||[]).map(m=>[m.id,m.share])):null;for(const t of d.tx||[])if(t.goalId===g.id)t.groupId=gr.id}
   return d}
@@ -332,9 +332,9 @@ function checkMs(g){if(!g)return;const p=gstat(g).pct*100;g.ms=g.ms||[];const ms
 /* ---------- views ---------- */
 let V={tab:'home',goal:null},F={m:today().slice(0,7),type:'',cat:'',q:'',sort:'date',dir:-1,cm:''},ros=[];
 function delta(a,b){if(!a&&!b)return'—';const d=a-b;return`${d>=0?'▲':'▼'} ${fmtS(Math.abs(d))} vs last month`}
-function txTitle(t){if(t.type==='loan'){const d=(S.debts||[]).find(x=>x.id===t.debtId),n=d?.person||'someone';return t.note||(t.loanKind==='open'?(d?.dir==='owed'?'Lent to '+n:'Borrowed from '+n):(d?.dir==='owed'?n+' repaid you':'Repaid '+n))}if(t.type==='interest')return t.note||'Ziidi interest';if(t.type==='xfer')return t.note||{toPochi:'Moved to Pochi',toPersonal:'Moved from Pochi to M-Pesa',toZiidi:'Saved to Ziidi',fromZiidi:'Taken out of Ziidi'}[t.dir]||'Transfer';const g=goalOf(t.goalId);if(!t.note&&t.groupId&&!g){const n=memberName(t)||'member';return t.type==='save'?'Payment from '+n:t.type==='withdraw'?'Refund to '+n:'Group expense'}const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
-function txAmt(t){const me=isMe(t);const[s,c]=t.type==='loan'?[t.offWallet?'':walletDelta(t)>0?'+':'−','']:t.type==='interest'?[t.amount>=0?'+':'','in']:t.groupId&&t.type!=='xfer'?[pochiDelta(t)>0?'+':'−','']:t.type==='xfer'?[walletDelta(t)>0?'+':'−','']:t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
-function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi transfer'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':t.cat,t.via==='ziidi'?'via Ziidi':'',isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
+function txTitle(t){const cu=t.customerId&&(S.customers||[]).find(c=>c.id===t.customerId);if(t.type==='bsale')return(t.note?t.note+' · ':'Sale · ')+(cu?.name||'customer');if(t.type==='bpay')return'Payment from '+(cu?.name||'customer')+(t.method==='cash'?' (cash)':'');if(t.type==='bexp')return t.note||t.cat||'Business expense';if(t.type==='loan'){const d=(S.debts||[]).find(x=>x.id===t.debtId),n=d?.person||'someone';return t.note||(t.loanKind==='open'?(d?.dir==='owed'?'Lent to '+n:'Borrowed from '+n):(d?.dir==='owed'?n+' repaid you':'Repaid '+n))}if(t.type==='interest')return t.note||'Ziidi interest';if(t.type==='xfer')return t.note||{toPochi:'Moved to Pochi',toPersonal:'Moved from Pochi to M-Pesa',toZiidi:'Saved to Ziidi',fromZiidi:'Taken out of Ziidi'}[t.dir]||'Transfer';const g=goalOf(t.goalId);if(!t.note&&t.groupId&&!g){const n=memberName(t)||'member';return t.type==='save'?'Payment from '+n:t.type==='withdraw'?'Refund to '+n:'Group expense'}const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
+function txAmt(t){const me=isMe(t);const[s,c]=t.type==='bsale'?['','']:t.type==='bpay'?['+','in']:t.type==='bexp'?['−','out']:t.type==='loan'?[t.offWallet?'':walletDelta(t)>0?'+':'−','']:t.type==='interest'?[t.amount>=0?'+':'','in']:t.groupId&&t.type!=='xfer'?[pochiDelta(t)>0?'+':'−','']:t.type==='xfer'?[walletDelta(t)>0?'+':'−','']:t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
+function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi transfer'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':/^b(sale|pay|exp)$/.test(t.type)?'Business'+(t.type==='bsale'?' · on credit':t.type==='bexp'?' · '+t.cat:''):t.cat,t.via==='ziidi'?'via Ziidi':'',isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
   return`<li data-act="edit" data-id="${t.id}" tabindex="0"><div><div>${esc(txTitle(t))}</div><small>${sub}</small></div>${txAmt(t)}</li>`}
 function goalCard(g){const s=gstat(g);return`<div class="card" data-act="goal" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${g.mode==='group'?esc(groupOf(g.groupId)?.name||'Group')+' · '+g.members.length:'Solo'}</span></div>
 <div class="row sp" style="margin:8px 0 6px"><span class="num amt">${fmt(s.collected)} <small>of ${fmtN(g.target)}</small></span><span class="small">${Math.floor(s.pct*100)}%</span></div>
@@ -354,6 +354,8 @@ ${S.groups.length?`<p class="small" style="margin:6px 0 0">Group money in Pochi:
 <div class="row" style="margin-top:14px"><button class="btn pri" data-act="tx" data-type="expense">Add expense</button><button class="btn" data-act="tx" data-type="income">Add income</button><button class="btn" data-act="paste">Paste M-Pesa</button></div></section>
 ${S.inbox.length?`<section class="band" style="padding-bottom:0"><div class="panel row sp" style="flex-wrap:nowrap;border-left:4px solid var(--blue)"><div><strong>${S.inbox.length} new message${S.inbox.length>1?'s':''}</strong><p class="small" style="margin:2px 0 0">Sent in by your Shortcut</p></div><button class="btn pri" data-act="inbox">Review</button></div></section>`:''}
 ${(a=>a.length?`<section class="band" style="padding-bottom:0"><div class="panel" style="border-left:4px solid var(--out)">${a.map(x=>`<p style="margin:4px 0">${x}</p>`).join('')}</div></section>`:'')(budgetAlerts())}
+${(()=>{if(!S.customers.length)return'';const cs=S.customers.map(custStat),owed=cs.reduce((a,x)=>a+Math.max(0,x.bal),0),od=cs.reduce((a,x)=>a+x.overdue,0);if(owed<1)return'';
+  return`<section class="band" style="padding-bottom:0"><a class="card" href="#business" style="display:block;color:inherit;text-decoration:none;margin:0"><div class="row sp"><strong>Customers owe you</strong><span class="amt">${fmt(owed)}</span></div>${od?`<p class="small out" style="margin:6px 0 0">${fmt(od)} overdue</p>`:''}</a></section>`})()}
 ${(()=>{const o=S.debts.filter(d=>!debtStat(d).done);if(!o.length)return'';const owe=o.filter(d=>d.dir==='owe').reduce((a,d)=>a+debtStat(d).left,0),owed=o.filter(d=>d.dir==='owed').reduce((a,d)=>a+debtStat(d).left,0),late=o.filter(d=>d.due&&debtStat(d).days<0).length;
   return`<section class="band" style="padding-bottom:0"><a class="card" href="#debts" style="display:block;color:inherit;text-decoration:none;margin:0"><div class="row sp"><strong>Debts</strong><span class="small">View</span></div><p class="small" style="margin:6px 0 0">You owe <span class="out">${fmt(owe)}</span> · owed to you <span class="in">${fmt(owed)}</span>${late?` · <span class="out">${late} overdue</span>`:''}</p></a></section>`})()}
 ${!S.tx.length&&!S.goals.length?`<section class="band"><div class="empty"><p style="margin-top:0">Nothing here yet. Record your first income or expense, create a savings goal, or explore with sample data first.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="newgoal">Create a goal</button><button class="btn" data-act="sample">Try sample data</button></div></div></section>`:''}
@@ -362,7 +364,7 @@ ${budgets.length?`<section class="band"><h2>Budgets · ${mName(cm)}</h2>${budget
 <section class="band"><div class="row sp"><h2>Recent</h2><a href="#money" class="small">All transactions</a></div>${recent.length?`<ul class="list">${recent.map(txLi).join('')}</ul>`:'<p class="small">Nothing recorded yet.</p>'}</section>`;
 }
 
-const TYPES={income:'Income',expense:'Expense',save:'Saved / group payment',withdraw:'Withdrawal / refund',gspend:'Goal or group spending',xfer:'Pochi / Ziidi transfer',interest:'Ziidi interest',loan:'Loan / repayment'};
+const TYPES={income:'Income',expense:'Expense',save:'Saved / group payment',withdraw:'Withdrawal / refund',gspend:'Goal or group spending',xfer:'Pochi / Ziidi transfer',interest:'Ziidi interest',loan:'Loan / repayment',bsale:'Business sale',bpay:'Customer payment',bexp:'Business expense'};
 function vMoney(){
   const months=[...new Set([today().slice(0,7),...S.tx.map(t=>mk(t.date))])].sort().reverse();
   const cats=[...new Set(S.tx.map(t=>t.cat).filter(Boolean))].sort();
@@ -372,13 +374,13 @@ function vMoney(){
   rows.sort((a,b)=>{const x=key(a),y=key(b);return(x<y?-1:x>y?1:0)*F.dir||byDate(a,b)});
   const inc=rows.filter(t=>t.type==='income').reduce((a,t)=>a+t.amount,0),exp=rows.filter(t=>t.type==='expense').reduce((a,t)=>a+t.amount,0);
   const th=(k,l,c='')=>`<th class="${c}" data-sort="${k}" aria-sort="${F.sort===k?(F.dir>0?'ascending':'descending'):'none'}">${l}${F.sort===k?(F.dir>0?' ↑':' ↓'):''}</th>`;
-  return`<section class="band"><div class="row sp"><h2>Transactions</h2><div class="row"><button class="btn" data-act="csv">Copy for Excel</button><button class="btn pri" data-act="tx" data-type="expense">Add</button></div></div>
+  return`${subnav()}<section class="band"><div class="row sp"><h2>Transactions</h2><div class="row"><button class="btn" data-act="csv">Copy for Excel</button><button class="btn pri" data-act="tx" data-type="expense">Add</button></div></div>
 <div class="filters"><select id="fm" aria-label="Month"><option value="">All months</option>${months.map(k=>`<option value="${k}" ${F.m===k?'selected':''}>${mName(k)}</option>`).join('')}</select>
 <select id="ft" aria-label="Type"><option value="">All types</option>${Object.entries(TYPES).map(([k,l])=>`<option value="${k}" ${F.type===k?'selected':''}>${l}</option>`).join('')}</select>
 <select id="fc" aria-label="Category"><option value="">All categories</option>${cats.map(c=>`<option ${F.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
 <input id="fq" type="search" placeholder="Search note, code, goal" value="${esc(F.q)}" aria-label="Search"></div>
 <div class="scroll"><table><thead><tr>${th('date','Date')}${th('note','Item')}${th('cat','Category')}${th('amount','KES','r')}</tr></thead>
-<tbody class="click">${rows.map(t=>`<tr data-act="edit" data-id="${t.id}"><td style="white-space:nowrap">${dNice(t.date)}</td><td>${esc(txTitle(t))}${t.code?`<br><small>${esc(t.code)}</small>`:''}</td><td>${esc(t.goalId?goalOf(t.goalId)?.name||'Goal':t.groupId?groupOf(t.groupId)?.name||'Group':t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':t.cat)}</td><td class="r">${txAmt(t)}</td></tr>`).join('')}</tbody>
+<tbody class="click">${rows.map(t=>`<tr data-act="edit" data-id="${t.id}"><td style="white-space:nowrap">${dNice(t.date)}</td><td>${esc(txTitle(t))}${t.code?`<br><small>${esc(t.code)}</small>`:''}</td><td>${esc(t.goalId?goalOf(t.goalId)?.name||'Goal':t.groupId?groupOf(t.groupId)?.name||'Group':t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':/^b(sale|pay|exp)$/.test(t.type)?'Business':t.cat)}</td><td class="r">${txAmt(t)}</td></tr>`).join('')}</tbody>
 <tfoot><tr><td colspan="2">${rows.length} entries</td><td class="r in">In ${fmtN(inc)}</td><td class="r out">Out ${fmtN(exp)}</td></tr><tr><td colspan="3">Net, income minus expenses</td><td class="r ${inc-exp<0?'out':'in'}">${fmtN(inc-exp)}</td></tr></tfoot></table></div>
 ${rows.length?'':'<div class="empty" style="margin-top:12px">No transactions match these filters.</div>'}</section>`;
 }
@@ -411,7 +413,7 @@ ${g.parts?.length?`<section class="band"><h2>Cost breakdown</h2><table><tbody>${
 function vCharts(){
   const months=[...new Set([today().slice(0,7),...S.tx.map(t=>mk(t.date))])].sort().reverse();
   const cm=F.cm||months[0],e=Object.entries(catTotals(cm,'expense')).sort((a,b)=>b[1]-a[1]),tot=e.reduce((a,x)=>a+x[1],0),c=monthStats(cm),rate=c.inc?c.sav/c.inc:0;
-  return`${insightsHtml()}<section class="band"><h2>Income vs spending, last 6 months</h2><p class="small" style="margin-top:-6px"><span class="in">■ Income</span> &nbsp;<span class="out">■ Expenses</span> &nbsp;<span style="color:var(--blue)">■ Saved to goals</span></p><div class="fig" data-c="bars"><svg role="img" aria-label="Monthly income, expenses and savings"></svg></div></section>
+  return`${subnav()}${insightsHtml()}<section class="band"><h2>Income vs spending, last 6 months</h2><p class="small" style="margin-top:-6px"><span class="in">■ Income</span> &nbsp;<span class="out">■ Expenses</span> &nbsp;<span style="color:var(--blue)">■ Saved to goals</span></p><div class="fig" data-c="bars"><svg role="img" aria-label="Monthly income, expenses and savings"></svg></div></section>
 <section class="band two"><div><div class="row sp"><h2 style="margin:0">Where money went</h2><select id="cm" aria-label="Month" style="width:auto">${months.map(k=>`<option value="${k}" ${k===cm?'selected':''}>${mName(k)}</option>`).join('')}</select></div>
 ${tot?`<div class="fig" data-c="donut" data-a="${cm}" style="min-height:220px;margin-top:12px"><svg role="img" aria-label="Expenses by category"></svg></div><div class="legend">${e.map((x,i)=>`<div><b style="background:${PAL[i%PAL.length]}"></b><span>${esc(x[0])}</span><span class="amt">${fmtN(x[1])} <small>${Math.round(x[1]/tot*100)}%</small></span></div>`).join('')}</div>`:'<div class="empty" style="margin-top:12px">No expenses recorded in this month.</div>'}</div>
 <div><h2>Savings rate · ${mName(cm)}</h2><div class="panel"><div class="big num">${Math.round(rate*100)}%</div><p class="small" style="margin-bottom:0">of income moved into goals (${fmt(c.sav)} of ${fmt(c.inc)})</p></div>
@@ -467,6 +469,98 @@ function insightsHtml(){const[pm,cm]=lastMonths(2),c=monthStats(cm),p=monthStats
 <div class="two" style="margin-top:8px">${ch.length?`<div><h3>Change by category</h3><p class="small" style="margin-top:-4px">This month so far, compared with all of ${mName(pm)}.</p>${ch.map(([k,d])=>row(k,(d>0?'+':'−')+fmtN(Math.abs(d)),d>0?'out':'in')).join('')}</div>`:''}
 ${top.length?`<div><h3>Where most of it went</h3><p class="small" style="margin-top:-4px">Biggest payees this month.</p>${top.map(([k,v])=>row(k,fmtN(v))).join('')}</div>`:''}</div>
 ${regular.length?`<h3>Regular costs</h3><p class="small" style="margin-top:-4px">Paid in at least 3 of the last 4 months.</p>${regular.map(([k,v])=>row(k,'≈ '+fmtN(v)+' a month')).join('')}`:''}</section>`}
+
+/* business: customers, credit sales, payments, expenses (kept apart from personal income and spending) */
+const subnav=()=>`<div class="band" style="padding-bottom:0"><div class="seg" style="max-width:420px"><button data-go="money" class="${V.tab==='money'?'on':''}">Transactions</button><button data-go="charts" class="${V.tab==='charts'?'on':''}">Charts &amp; insights</button></div></div>`;
+const custOf=id=>(S.customers||[]).find(c=>c.id===id);
+function custStat(c){const tx=S.tx.filter(t=>t.customerId===c.id),sales=tx.filter(t=>t.type==='bsale').sort((a,b)=>a.date.localeCompare(b.date)||(a.created||0)-(b.created||0)),paid=tx.filter(t=>t.type==='bpay').reduce((a,t)=>a+t.amount,0);
+  let rem=paid;const open=[];for(const x of sales){const p=Math.min(rem,x.amount);rem-=p;if(x.amount-p>.005)open.push({s:x,left:x.amount-p,paid:p})}
+  const td=today(),bal=sales.reduce((a,x)=>a+x.amount,0)-paid,overdue=open.filter(o=>o.s.due&&o.s.due<td).reduce((a,o)=>a+o.left,0),oldest=open.find(o=>o.s.due&&o.s.due<td);
+  return{tx,sales,open,paid,bal,overdue,oldestDue:oldest?.s.due,last:tx.reduce((m,t)=>t.date>m?t.date:m,'')}}
+const balLine=st=>st.bal>0.005?`Owes ${fmt(st.bal)}${st.overdue?` · ${fmt(st.overdue)} overdue`:''}`:st.bal<-.005?`Has ${fmt(-st.bal)} credit`:'Paid up';
+function bizMonth(k){let sales=0,coll=0,exp=0;for(const t of S.tx){if(mk(t.date)!==k)continue;if(t.type==='bsale')sales+=t.amount;else if(t.type==='bpay')coll+=t.amount;else if(t.type==='bexp')exp+=t.amount}return{sales,coll,exp}}
+function custCard(c){const st=custStat(c);return`<div class="card" data-act="cust" data-id="${c.id}" tabindex="0"><div class="row sp"><strong>${esc(c.name)}</strong><span class="amt ${st.bal>0.005?(st.overdue?'out':''):'in'}">${st.bal>0.005?fmt(st.bal):st.bal<-.005?'Credit '+fmtN(-st.bal):'Paid up'}</span></div>
+<p class="small" style="margin:4px 0 0">${st.overdue?`<span class="out">${fmt(st.overdue)} overdue since ${dNice(st.oldestDue)}</span> · `:''}${st.last?'Last activity '+dNice(st.last):'No activity yet'}</p></div>`}
+function vBusiness(){const cm=today().slice(0,7),m=bizMonth(cm),cs=S.customers.map(c=>({c,st:custStat(c)})),owed=cs.reduce((a,x)=>a+Math.max(0,x.st.bal),0),od=cs.filter(x=>x.st.overdue>0);
+  const recent=S.tx.filter(t=>/^b(sale|pay|exp)$/.test(t.type)).sort(byDate).slice(0,10);
+  return`<section class="band"><p class="lbl">Customers owe you</p><div class="big num">${fmt(owed)}</div>${od.length?`<p class="out" style="margin:6px 0 0;font-weight:600">${fmt(od.reduce((a,x)=>a+x.st.overdue,0))} overdue from ${od.length} customer${od.length>1?'s':''}</p>`:''}
+<div class="grid3"><div><p class="lbl">Sales · ${mName(cm)}</p><div class="num">${fmtS(m.sales)}</div></div><div><p class="lbl">Collected</p><div class="num in">${fmtS(m.coll)}</div></div><div><p class="lbl">Profit</p><div class="num ${m.sales-m.exp<0?'out':''}">${fmtS(m.sales-m.exp)}</div></div></div>
+<p class="small" style="margin:6px 0 0">Profit is this month’s sales minus business expenses (${fmt(m.exp)}).</p>
+<div class="row" style="margin-top:14px"><button class="btn pri" data-act="bsale">New sale</button><button class="btn" data-act="bpay">Record payment</button><button class="btn" data-act="bexp">Expense</button>${od.length?`<button class="btn" data-act="remindod">Remind overdue (${od.length})</button>`:''}</div></section>
+<section class="band"><div class="row sp"><h2>Customers</h2><button class="btn" data-act="newcust">New customer</button></div>${cs.length?cs.sort((a,b)=>b.st.overdue-a.st.overdue||b.st.bal-a.st.bal||a.c.name.localeCompare(b.c.name)).map(x=>custCard(x.c)).join(''):'<div class="empty">Add the customers who buy from you on credit. Each one gets a running tab with sales, payments and what’s overdue.</div>'}</section>
+${recent.length?`<section class="band"><h2>Recent business activity</h2><ul class="list">${recent.map(txLi).join('')}</ul></section>`:''}
+<section class="band"><h2>Business settings</h2><label for="bpt" style="margin-top:0">How customers can pay you, shown in reminders</label><div class="row" style="flex-wrap:nowrap"><input id="bpt" value="${esc(S.bizPayTo||'')}" placeholder="e.g. M-Pesa 0712 345 678 (John Ayii)"><button class="btn" data-act="savebpt">Save</button></div>
+<label for="bct">Business expense categories, separated by commas</label><div class="row" style="flex-wrap:nowrap"><input id="bct" value="${esc(S.bizCats.join(', '))}"><button class="btn" data-act="savebct">Save</button></div></section>`}
+function vCust(id){const c=custOf(id);if(!c)return'<section class="band"><p>That customer no longer exists.</p><a class="btn" href="#business">Back to Business</a></section>';const st=custStat(c),td=today();
+  return`<section class="band"><a href="#business" class="small">← Business</a><div class="row sp" style="margin:8px 0 4px"><h2 style="margin:0">${esc(c.name)}</h2>${c.phone?`<span class="small">${esc(c.phone)}</span>`:''}</div>
+<p class="lbl">${st.bal<-.005?'Credit on their account':'Balance owed'}</p><div class="big num ${st.overdue?'out':''}">${fmt(Math.abs(st.bal))}</div>${st.overdue?`<p class="out" style="margin:6px 0 0;font-weight:600">${fmt(st.overdue)} overdue since ${dNice(st.oldestDue)}</p>`:''}${c.notes?`<p class="small">${esc(c.notes)}</p>`:''}
+<div class="row" style="margin-top:14px"><button class="btn pri" data-act="bsale" data-cust="${id}">New sale</button><button class="btn" data-act="bpay" data-cust="${id}">Record payment</button>${st.bal>0.005?`<button class="btn" data-act="custremind" data-id="${id}">Remind</button>`:''}<button class="btn" data-act="custstmt" data-id="${id}">Statement</button></div></section>
+${st.open.length?`<section class="band"><h2>Unpaid sales</h2>${st.open.map(o=>`<div class="card" data-act="edit" data-id="${o.s.id}" tabindex="0"><div class="row sp"><strong>${esc(o.s.note||'Sale')}</strong><span class="amt">${fmt(o.left)}</span></div><p class="small" style="margin:4px 0 0">${dNice(o.s.date)} · ${fmt(o.s.amount)}${o.paid?` · ${fmt(o.paid)} paid`:''}${o.s.due?` · <span class="${o.s.due<td?'out':''}">${o.s.due<td?'overdue since':'due'} ${dNice(o.s.due)}</span>`:''}</p></div>`).join('')}<p class="small">Payments go to the oldest sale first.</p></section>`:''}
+<section class="band"><h2>Activity</h2>${st.tx.length?`<ul class="list">${[...st.tx].sort(byDate).map(txLi).join('')}</ul>`:'<p class="small">Nothing yet.</p>'}
+<div class="row" style="margin-top:16px"><button class="btn" data-act="editcust" data-id="${id}">Edit customer</button><button class="btn danger" data-act="delcust" data-id="${id}">Delete</button></div></section>`}
+function custSelect(cid,newName){const sel=newName?'__new':cid||(S.customers.length?'':'__new');
+  return`<label for="fcu">Customer</label><select id="fcu"><option value="" disabled ${sel===''?'selected':''}>Choose a customer</option>${[...S.customers].sort((a,b)=>a.name.localeCompare(b.name)).map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.name)}</option>`).join('')}<option value="__new" ${sel==='__new'?'selected':''}>+ New customer…</option></select>
+<input id="fcun" aria-label="New customer’s name" placeholder="New customer’s name" value="${esc(newName||'')}" style="margin-top:8px" ${sel==='__new'?'':'hidden'}><p class="small" id="fcub" style="margin:4px 0 0"></p>`}
+function bindCustSelect(onPick){const el=$('#fcu'),show=()=>{$('#fcun').hidden=el.value!=='__new';const c=custOf(el.value);$('#fcub').textContent=c?balLine(custStat(c)):'';if(onPick)onPick(c)};el.onchange=()=>{show();if(el.value==='__new')$('#fcun').focus()};show()}
+function resolveCust(){const v=$('#fcu').value;if(v!=='__new')return v||null;const n=$('#fcun').value.trim();if(!n)return null;const ex=S.customers.find(c=>normName(c.name)===normName(n));if(ex)return ex.id;const c={id:uid(),name:n,phone:'',notes:'',owner:S.owner,created:Date.now()};S.customers.push(c);return c.id}
+const segPick=(id,cur,set)=>{$('#'+id).onclick=e=>{const b=e.target.closest('button');if(!b)return;set(b.dataset.m);$('#'+id).querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))}};
+function saleForm(o={}){const t=o.t||{};let method='mpesa';
+  openModal(`<form id="sf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit sale':'New sale'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+${custSelect(t.customerId||o.customerId||'',o.newName)}
+<label for="si">What did they take?</label><input id="si" value="${esc(t.note||'')}" placeholder="e.g. 2 trays of eggs, logo design">
+<label for="sa">Amount (KES)</label><input id="sa" inputmode="decimal" required value="${t.amount||''}">
+<div class="half"><div><label for="sd">Date</label><input id="sd" type="date" value="${t.date||today()}" required></div><div><label for="sdue">Pay by (optional)</label><input id="sdue" type="date" value="${t.due||''}"></div></div>
+<div class="row" style="margin-top:8px">${[7,14,30].map(n=>`<button type="button" class="btn" data-due="${n}">+${n} days</button>`).join('')}</div>
+${t.id?'':`<label for="spn">Paid now (KES, optional)</label><input id="spn" inputmode="decimal" placeholder="0"><div class="seg" id="smth" style="margin-top:8px"><button type="button" data-m="mpesa" class="on">M-Pesa</button><button type="button" data-m="cash">Cash</button></div>`}
+<div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
+  bindCustSelect();$('#sf').querySelectorAll('[data-due]').forEach(b=>b.onclick=()=>{$('#sdue').value=addDays($('#sd').value||today(),+b.dataset.due)});if($('#smth'))segPick('smth',method,v=>method=v);
+  $('#sf').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#sa').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');const cid=resolveCust();if(!cid)return toast('Choose or add a customer');
+    const date=$('#sd').value||today(),rec={id:t.id||uid(),type:'bsale',customerId:cid,amount,note:$('#si').value.trim(),date,due:$('#sdue').value||'',cat:'',owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);
+    const pn=parseFloat(($('#spn')?.value||'').replace(/,/g,''))||0;if(pn>0)S.tx.push({id:uid(),type:'bpay',customerId:cid,amount:pn,method,date,code:'',note:'',cat:'',owner:S.owner,created:Date.now()+1});
+    save();closeModal();render();toast(`Saved. ${custOf(cid).name}: ${balLine(custStat(custOf(cid)))}`,3500)};
+  if(!t.id)setTimeout(()=>(t.customerId||o.customerId?$('#si'):$('#fcu'))?.focus(),60)}
+function payForm(o={}){const t=o.t||{};let method=t.method||o.method||'mpesa';const sm={fee:o.fee,mbal:o.mpesaBal,time:o.time,date0:o.date};
+  openModal(`<form id="pf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit payment':'Customer payment'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<details ${o.paste?'open':''} style="margin-top:12px"><summary class="small">Paste the M-Pesa message to fill this in</summary><textarea id="sms" aria-label="SMS" placeholder="Paste the SMS here">${esc(o.sms||'')}</textarea></details>
+${custSelect(t.customerId||o.customerId||'',o.newName)}
+<label for="pa">Amount (KES)</label><input id="pa" inputmode="decimal" required value="${esc(t.amount??o.amount??'')}" autocomplete="off">
+<div class="seg" id="pmth" style="margin-top:12px"><button type="button" data-m="mpesa" class="${method!=='cash'?'on':''}">M-Pesa</button><button type="button" data-m="cash" class="${method==='cash'?'on':''}">Cash</button></div>
+<div class="half"><div><label for="pd">Date</label><input id="pd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="pcode">M-Pesa code</label><input id="pcode" value="${esc(t.code||o.code||'')}" placeholder="Optional"></div></div>
+<label for="pn">Note</label><input id="pn" value="${esc(t.note||'')}" placeholder="Optional">
+<div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
+  bindCustSelect(c=>{if(c&&!$('#pa').value){const st=custStat(c);if(st.bal>0)$('#pa').value=Math.round(st.bal*100)/100}});segPick('pmth',method,v=>method=v);
+  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;if(smsKind(r)!=='in'&&openFromSms(e.target.value))return;
+    $('#pa').value=r.amount;if(r.date)$('#pd').value=r.date;if(r.code)$('#pcode').value=r.code;sm.mbal=r.mpesaBal;sm.time=r.time;sm.date0=r.date;method='mpesa';$('#pmth').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.m==='mpesa'));
+    if(r.name){const c=findMember(S.customers,r.name);if(c)$('#fcu').value=c.id;else{$('#fcu').value='__new';$('#fcun').value=r.name}$('#fcu').onchange()}toast('Filled in from the message')};
+  $('#pf').onsubmit=async e=>{e.preventDefault();const amount=parseFloat($('#pa').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');const cid=resolveCust();if(!cid)return toast('Choose or add a customer');
+    const code=$('#pcode').value.trim().toUpperCase();if(code&&S.tx.some(x=>x.code===code&&x.id!==t.id)&&!await ask(`M-Pesa code ${code} is already recorded. Save it again anyway?`,'Save anyway'))return;
+    const rec={id:t.id||uid(),type:'bpay',customerId:cid,amount,method,date:$('#pd').value||today(),code,note:$('#pn').value.trim(),cat:'',owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);if(!t.id&&method!=='cash')afterSmsSave(rec,sm);
+    save();closeModal();render();toast(`Saved. ${custOf(cid).name}: ${balLine(custStat(custOf(cid)))}`,3500)};
+  if(!o.paste&&!t.id)setTimeout(()=>$('#fcu')?.focus(),60)}
+function bexpForm(t={}){let method=t.method||'mpesa';
+  openModal(`<form id="bef"><div class="row sp"><h2 style="margin:0">${t.id?'Edit':'New'} business expense</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<label for="ba">Amount (KES)</label><input id="ba" inputmode="decimal" required value="${t.amount||''}">
+<label for="bc">Category</label><select id="bc">${S.bizCats.map(c=>`<option ${t.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
+<div class="seg" id="bmth" style="margin-top:12px"><button type="button" data-m="mpesa" class="${method!=='cash'?'on':''}">Paid by M-Pesa</button><button type="button" data-m="cash" class="${method==='cash'?'on':''}">Paid in cash</button></div>
+<label for="bd">Date</label><input id="bd" type="date" value="${t.date||today()}" required><label for="bn">Note</label><input id="bn" value="${esc(t.note||'')}" placeholder="e.g. Restocked eggs at Wakulima">
+<div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
+  segPick('bmth',method,v=>method=v);
+  $('#bef').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#ba').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
+    const rec={id:t.id||uid(),type:'bexp',amount,cat:$('#bc').value,method,date:$('#bd').value||today(),note:$('#bn').value.trim(),code:t.code||'',owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);save();closeModal();render();toast('Saved')};setTimeout(()=>$('#ba')?.focus(),60)}
+function custForm(c={}){const isNew=!c.id;
+  openModal(`<form id="cf"><div class="row sp"><h2 style="margin:0">${isNew?'New customer':'Edit customer'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<label for="cn">Name</label><input id="cn" required value="${esc(c.name||'')}"><label for="cph">Phone, for WhatsApp reminders (optional)</label><input id="cph" inputmode="tel" value="${esc(c.phone||'')}" placeholder="07…">
+<label for="cno">Notes</label><input id="cno" value="${esc(c.notes||'')}" placeholder="e.g. Pays at month end"><button class="btn pri wide">Save</button></form>`);
+  $('#cf').onsubmit=e=>{e.preventDefault();const n=$('#cn').value.trim();if(!n)return;if(S.customers.some(x=>x.id!==c.id&&normName(x.name)===normName(n)))return toast('You already have a customer with that name');
+    const rec={name:n,phone:$('#cph').value.trim(),notes:$('#cno').value.trim(),updated:Date.now()};if(isNew){const nc={id:uid(),owner:S.owner,created:Date.now(),...rec};S.customers.push(nc);save();closeModal();go('cust-'+nc.id)}else{Object.assign(c,rec);save();closeModal();render()}toast('Saved')};setTimeout(()=>$('#cn')?.focus(),60)}
+const payTo=()=>S.bizPayTo?` You can pay via ${S.bizPayTo}.`:'';
+function custRemindItem(c){const st=custStat(c);return{name:c.name,phone:c.phone,line:balLine(st),text:`Hi ${first(c.name)}, a friendly reminder that your balance with me is ${fmt(st.bal)}${st.overdue?`, and ${fmt(st.overdue)} of it was due on ${dLong(st.oldestDue)}`:''}.${payTo()} Thank you!`}}
+function custStmt(id){const c=custOf(id),st=custStat(c);let run=0;
+  const lines=[...st.tx].filter(t=>t.type==='bsale'||t.type==='bpay').sort((a,b)=>-byDate(a,b)).map(t=>{run+=t.type==='bsale'?t.amount:-t.amount;return`${dNice(t.date)}: ${t.type==='bsale'?(t.note||'Sale')+' '+fmtN(t.amount):'Paid −'+fmtN(t.amount)+(t.code?' ('+t.code+')':t.method==='cash'?' (cash)':'')} → ${fmtN(run)}`});
+  showShare('Statement for '+c.name,`*Statement for ${c.name}*, ${dLong(today())}\n`+(lines.join('\n')||'No sales yet.')+`\n\n${st.bal<-.005?'Credit on your account: '+fmt(-st.bal):'Balance due: '+fmt(Math.max(0,st.bal))}${st.overdue?` (${fmt(st.overdue)} overdue)`:''}${payTo()?'\n'+payTo().trim():''}`)}
 
 /* debts and loans */
 const debtTx=d=>S.tx.filter(t=>t.debtId===d.id);
@@ -664,13 +758,13 @@ line(s){const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;const ms=lastMon
 
 function render(){
   ros.forEach(r=>r.disconnect());ros=[];
-  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===V.tab));
-  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore,debts:vDebts}[V.tab]();
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===({charts:'money',debts:'home'}[V.tab]||V.tab)));
+  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):V.cust?vCust(V.cust):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore,debts:vDebts,business:vBusiness}[V.tab]();
   m.querySelectorAll('.fig[data-c]').forEach(f=>{const s=f.querySelector('svg'),fn=CH[f.dataset.c],a=f.dataset.a;const ro=new ResizeObserver(()=>fn(s,a));ro.observe(s);ros.push(ro)});
   bindView();
   $('#note').hidden=!(S.tx.some(t=>t.sample)||S.goals.some(g=>g.sample));
 }
-const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:{tab:['home','money','goals','groups','charts','more','debts'].includes(h)?h:'home'};
+const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:h.startsWith('cust-')?{tab:'business',cust:h.slice(5)}:{tab:['home','money','goals','groups','charts','more','debts','business'].includes(h)?h:'home'};
 function route(){V=view(location.hash.slice(1));render();window.scrollTo(0,0)}
 function go(h){if(location.hash==='#'+h)route();else{try{location.hash=h}catch(e){}if(location.hash!=='#'+h){V=view(h);render()}}}
 function bindView(){
@@ -766,6 +860,7 @@ function openFromSms(text,ctx={}){const r=parseSms(text);if(!r.amount)return fal
   else if(k==='pochi-in')txForm({...base,type:'save',pochiBal:r.pochiBal,...memberPick(r.name)});
   else if(k==='pochi-pay')txForm({...base,type:'gspend',pochiBal:r.pochiBal,t:{note:r.note||''}});
   else if(k==='pochi-withdraw')xferForm({...base,dir:'toPersonal',pochiBal:r.pochiBal});
+  else if(k==='in'&&r.name&&findMember(S.customers,r.name))payForm({...base,customerId:findMember(S.customers,r.name).id});
   else if(k==='in'||k==='out')txForm({...base,type:k==='in'?'income':'expense',t:{note:r.note||''}});
   else return false;
   toast('Filled in from the message');return true}
@@ -779,7 +874,7 @@ function pasteModal(){openModal(`<div class="row sp"><h2 style="margin:0">Paste 
 function memberPick(name){if(!name)return{};const gr=S.groups.find(x=>!x.archived),m=gr&&findMember(gr.members,name);return m?{memberId:m.id}:{newName:name}}
 
 function txForm(o){
-  const t=o.t||{},type=t.type||o.type||'expense';if(type==='interest')return interestForm(t);if(t.via==='ziidi'||(type==='xfer'&&/Ziidi/.test(t.dir||'')))return ziidiForm(o);if(type==='xfer')return xferForm(o);
+  const t=o.t||{},type=t.type||o.type||'expense';if(type==='bsale')return saleForm(o);if(type==='bpay')return payForm(o);if(type==='bexp')return bexpForm(t);if(type==='interest')return interestForm(t);if(t.via==='ziidi'||(type==='xfer'&&/Ziidi/.test(t.dir||'')))return ziidiForm(o);if(type==='xfer')return xferForm(o);
   const gid=t.goalId??o.goalId,g=gid?goalOf(gid):null,gm=['save','withdraw','gspend'].includes(type);
   let grid=t.groupId||o.groupId||g?.groupId;if(gm&&!g&&!grid)grid=S.groups.find(x=>!x.archived)?.id;
   const gr=groupOf(grid);
@@ -798,6 +893,7 @@ ${mems&&type!=='gspend'?`<label for="fmb">Member</label><select id="fmb">${mems.
 ${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select id="fcat">${cats.map(c=>`<option ${(t.cat||gc)===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}
 <div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional" autocapitalize="characters"></div></div>
 <label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="${type==='expense'?'e.g. Lunch at campus':'Optional'}">
+${type==='income'&&!t.id?'<button type="button" class="lnk" id="tocust">This is a customer paying me →</button>':''}
 ${t.id||type==='income'||(gm&&gr&&type==='save')?'':feeHtml(o.fee)}
 ${!t.id&&!gm&&!o.paste?`<label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)"><input type="checkbox" id="frep" style="width:22px;min-height:22px"> Repeat this every month</label>`:''}
 <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
@@ -808,6 +904,7 @@ ${!t.id&&!gm&&!o.paste?`<label style="display:flex;gap:10px;align-items:center;f
     if(r.name&&$('#fmb')){const m=findMember(mems,r.name);if(m){$('#fmb').value=m.id;$('#fnew').hidden=true}else if(gr){$('#fmb').value='__new';$('#fnew').hidden=false;$('#fnew').value=r.name}}
     else if(r.note&&!gm&&!$('#fn').value){$('#fn').value=r.note;const c=guessCat(r.note,type);if(c&&$('#fcat'))$('#fcat').value=c}};
   $('#seg')?.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.dataset.t!==type)reopen({type:b.dataset.t,cat:undefined})});
+  if($('#tocust'))$('#tocust').onclick=()=>{const v=read(),nm=payeeKey(v.note),c=nm&&findMember(S.customers,nm);payForm({amount:v.amount,date:v.date,code:v.code,sms:$('#sms').value,paste:!!$('#sms').value,mpesaBal:sm.mbal,time:sm.time,...(c?{customerId:c.id}:nm?{newName:tcase(nm)}:{})})};
   if($('#fgr'))$('#fgr').onchange=e=>reopen({type,groupId:e.target.value,goalId:undefined,memberId:undefined},$('#fmb')?.value==='__new'&&$('#fnew').value?{newName:$('#fnew').value}:{});
   if($('#fmb'))$('#fmb').onchange=e=>{$('#fnew').hidden=e.target.value!=='__new';if(!$('#fnew').hidden)$('#fnew').focus()};
   $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;const k=smsKind(r);
@@ -911,6 +1008,7 @@ function checkMs2(g){const p=gstat(g).pct*100;g.ms=[25,50,75,100].filter(m=>p>=m
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
   const tb=e.target.closest('.tabs button');if(tb){go(tb.dataset.tab);return}
+  const gb=e.target.closest('[data-go]');if(gb){go(gb.dataset.go);return}
   if(e.target.id==='modal'){closeModal();return}
   const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
   if(a==='tx')txForm({type:b.dataset.type});
@@ -940,6 +1038,18 @@ document.addEventListener('click',async e=>{
   else if(a==='copyval')copy(b.dataset.v,'Copied');
   else if(a==='copyunread')copy(S.unread.join('\n\n'),'Copied. Paste them to Claude.');
   else if(a==='clearunread'){S.unread=[];save();render()}
+  else if(a==='bsale')saleForm({customerId:b.dataset.cust});
+  else if(a==='bpay')payForm({customerId:b.dataset.cust});
+  else if(a==='bexp')bexpForm();
+  else if(a==='newcust')custForm();
+  else if(a==='editcust')custForm(custOf(id));
+  else if(a==='cust')go('cust-'+id);
+  else if(a==='custremind')remindModal('Remind '+custOf(id).name,[custRemindItem(custOf(id))],'');
+  else if(a==='remindod')remindModal('Remind overdue customers',S.customers.filter(c=>custStat(c).overdue>0).map(custRemindItem),'');
+  else if(a==='custstmt')custStmt(id);
+  else if(a==='delcust'){const n=S.tx.filter(t=>t.customerId===id).length;if(await ask(n?`Delete this customer and their ${n} sale and payment record${n>1?'s':''}?`:'Delete this customer?','Delete')){S.customers=S.customers.filter(c=>c.id!==id);S.tx=S.tx.filter(t=>t.customerId!==id);save();go('business');toast('Deleted')}}
+  else if(a==='savebpt'){S.bizPayTo=$('#bpt').value.trim();save();toast('Saved')}
+  else if(a==='savebct'){const l=[...new Set($('#bct').value.split(',').map(x=>x.trim()).filter(Boolean))];if(!l.length)return toast('Add at least one category');S.bizCats=l;save();render();toast('Saved')}
   else if(a==='grremind')groupRemind(id);
   else if(a==='goalremind')goalRemind(id);
   else if(a==='savepnum'){S.pochiNumber=$('#pnum').value.trim();save();toast('Saved')}

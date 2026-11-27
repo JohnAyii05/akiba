@@ -229,7 +229,7 @@ sent:()=>`<p class="sub">Check your email</p><p>We sent a link to <strong>${esc(
 function showGate(mode,msg='',ok=false){document.body.classList.add('locked');closeModal();const g=$('#gate');g.hidden=false;
   g.innerHTML=`<div class="gbox"><div class="logo">A</div><h1>Akiba</h1>${GATES[mode]()}<p id="gmsg" class="gmsg${ok?' ok':''}" role="alert">${esc(msg)}</p></div>`;bindGate(mode);
   if(mode==='lock'||mode==='setpin')setTimeout(()=>$('#gp1')?.focus(),80)}
-function unlockApp(){const g=$('#gate');g.hidden=true;g.innerHTML='';document.body.classList.remove('locked');lock.fails=0;saveLock();route();if(navigator.onLine&&session)syncNow().then(runRecurring);else runRecurring()}
+function unlockApp(){const g=$('#gate');g.hidden=true;g.innerHTML='';document.body.classList.remove('locked');lock.fails=0;saveLock();route();if(navigator.onLine&&session)syncNow().then(fetchInbox).then(runRecurring);else runRecurring()}
 function gmsg(m){const e=$('#gmsg');if(e){e.textContent=m;e.className='gmsg'}}
 function bindGate(mode){
   $('#gate').querySelectorAll('[data-g]').forEach(b=>b.onclick=async()=>{const g=b.dataset.g;
@@ -287,7 +287,7 @@ function grStat(gr){const tx=S.tx.filter(t=>t.groupId===gr.id),cm=today().slice(
   return{tx,bal:(+gr.opening||0)+inn-out,inn,out,minn,mout,paid,mpaid}}
 function syncGoalMembers(gr){if(!gr)return;for(const g of S.goals.filter(x=>x.groupId===gr.id)){const sh=g.shares||{},fixed=gr.members.filter(m=>sh[m.id]!=null).reduce((a,m)=>a+sh[m.id],0),free=gr.members.filter(m=>sh[m.id]==null).length;
   g.mode='group';g.members=gr.members.map(m=>({id:m.id,name:m.name,share:sh[m.id]??(free?Math.max(0,100-fixed)/free:0)}))}}
-function migrate(d){d.groups=Array.isArray(d.groups)?d.groups:[];d.debts=Array.isArray(d.debts)?d.debts:[];d.recurring=Array.isArray(d.recurring)?d.recurring:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
+function migrate(d){d.inbox=Array.isArray(d.inbox)?d.inbox:[];d.unread=Array.isArray(d.unread)?d.unread:[];d.groups=Array.isArray(d.groups)?d.groups:[];d.debts=Array.isArray(d.debts)?d.debts:[];d.recurring=Array.isArray(d.recurring)?d.recurring:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
   for(const g of d.goals||[])if(g.mode==='group'&&!g.groupId){const gr={id:uid(),name:g.name,members:(g.members||[]).map(m=>({id:m.id,name:m.name})),contrib:0,opening:0,owner:'me',created:Date.now(),sample:g.sample||undefined};
     d.groups.push(gr);g.groupId=gr.id;g.shares=g.equal===false?Object.fromEntries((g.members||[]).map(m=>[m.id,m.share])):null;for(const t of d.tx||[])if(t.goalId===g.id)t.groupId=gr.id}
   return d}
@@ -352,6 +352,7 @@ ${(c=>c?`<p class="small" style="margin:8px 0 0">M-Pesa showed ${fmt(c.amount)} 
 ${ziidiBal()||S.tx.some(t=>ziidiDelta(t))?`<p class="small" style="margin:10px 0 0">Savings in Ziidi: <strong>${fmt(ziidiBal())}</strong> · <a href="#goals">Goals</a></p>`:''}
 ${S.groups.length?`<p class="small" style="margin:6px 0 0">Group money in Pochi: <strong>${fmt(pochiBal())}</strong> · <a href="#groups">Groups</a></p>`:''}
 <div class="row" style="margin-top:14px"><button class="btn pri" data-act="tx" data-type="expense">Add expense</button><button class="btn" data-act="tx" data-type="income">Add income</button><button class="btn" data-act="paste">Paste M-Pesa</button></div></section>
+${S.inbox.length?`<section class="band" style="padding-bottom:0"><div class="panel row sp" style="flex-wrap:nowrap;border-left:4px solid var(--blue)"><div><strong>${S.inbox.length} new message${S.inbox.length>1?'s':''}</strong><p class="small" style="margin:2px 0 0">Sent in by your Shortcut</p></div><button class="btn pri" data-act="inbox">Review</button></div></section>`:''}
 ${(a=>a.length?`<section class="band" style="padding-bottom:0"><div class="panel" style="border-left:4px solid var(--out)">${a.map(x=>`<p style="margin:4px 0">${x}</p>`).join('')}</div></section>`:'')(budgetAlerts())}
 ${(()=>{const o=S.debts.filter(d=>!debtStat(d).done);if(!o.length)return'';const owe=o.filter(d=>d.dir==='owe').reduce((a,d)=>a+debtStat(d).left,0),owed=o.filter(d=>d.dir==='owed').reduce((a,d)=>a+debtStat(d).left,0),late=o.filter(d=>d.due&&debtStat(d).days<0).length;
   return`<section class="band" style="padding-bottom:0"><a class="card" href="#debts" style="display:block;color:inherit;text-decoration:none;margin:0"><div class="row sp"><strong>Debts</strong><span class="small">View</span></div><p class="small" style="margin:6px 0 0">You owe <span class="out">${fmt(owe)}</span> · owed to you <span class="in">${fmt(owed)}</span>${late?` · <span class="out">${late} overdue</span>`:''}</p></a></section>`})()}
@@ -421,6 +422,8 @@ function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sampl
   const catRow=(c,i,t)=>`<div class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span style="flex:1">${esc(c.name)}</span>${t==='expense'?`<input style="width:110px" inputmode="decimal" data-budget="${i}" value="${c.budget||''}" placeholder="Budget" aria-label="Monthly budget for ${esc(c.name)}">`:''}<button class="btn" data-act="delcat" data-i="${i}" data-t="${t}" aria-label="Remove ${esc(c.name)}">✕</button></div>`;
   return`<section class="band"><h2>Account</h2><div class="panel"><p style="margin-top:0">Signed in as <strong>${esc(meta.email||'')}</strong></p><p class="small" id="syncline">${esc(syncText())}</p>
 <div class="row"><button class="btn pri" data-act="syncnow">Sync now</button><button class="btn" data-act="lock">Lock now</button><button class="btn" data-act="changepin">Change PIN</button><button class="btn" data-act="biotoggle">${lock.cred?'Turn off Face ID':'Turn on Face ID'}</button><button class="btn danger" data-act="signout">Sign out</button></div></div></section>
+<section class="band"><h2>Automatic recording</h2><div class="panel">${S.autoToken?`<p style="margin-top:0">Your iPhone Shortcut sends M-Pesa, Pochi and Ziidi messages to Akiba. They wait on Home for you to review.</p><div class="row"><button class="btn pri" data-act="autosteps">Setup steps</button><button class="btn" data-act="autotest">Send a test</button><button class="btn" data-act="autonew">New key</button></div>`:`<p style="margin-top:0">Record M-Pesa messages without copying and pasting. It takes about 5 minutes in the Shortcuts app.</p><button class="btn pri" data-act="autoon">Set up</button>`}</div>
+${S.unread.length?`<details style="margin-top:12px"><summary class="btn">Messages Akiba couldn’t read (${S.unread.length})</summary><p class="small">Send these to Claude to teach Akiba new message types. Change names and numbers first.</p><div class="row"><button class="btn" data-act="copyunread">Copy them</button><button class="btn" data-act="clearunread">Clear</button></div></details>`:''}</section>
 <section class="band"><h2>Debts and recurring entries</h2><div class="row"><a class="btn" href="#debts">Debts and loans</a><button class="btn" data-act="newrec">Add recurring entry</button></div>
 ${S.recurring.length?`<ul class="list" style="margin-top:10px">${S.recurring.map(r=>`<li data-act="editrec" data-id="${r.id}" tabindex="0"><div><div>${esc(r.note||r.cat)}</div><small>${esc(r.cat)} · ${recLabel(r)}</small></div><span class="amt ${r.type==='income'?'in':'out'}">${r.type==='income'?'+':'−'}${fmtN(r.amount)}</span></li>`).join('')}</ul>`:'<p class="small">Rent, subscriptions or allowance that come every month can be added automatically.</p>'}</section>
 <section class="band"><h2>Profile</h2><div class="panel"><label for="pn" style="margin-top:0">Your name, used in group summaries</label><input id="pn" value="${esc(S.name)}" placeholder="e.g. John">
@@ -715,10 +718,47 @@ function mpesaCheck(){const t=latestWith('mbal');if(!t)return null;const sn={amo
   const before=x=>notAfter(x,t)||x.linked===t.id;
   const bal=(+S.startBal||0)+S.tx.filter(before).reduce((a,x)=>a+walletDelta(x),0);return{amount:sn.amount,diff:bal-sn.amount,label:txTitle(t)+', '+dNice(t.date)}}
 const splitSms=x=>String(x).split(/(?=\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\s+Confirmed)/).map(v=>v.trim()).filter(v=>parseSms(v).amount);
-let Q=[],Qt=0;
-function nextQ(){while(Q.length){const m=Q.shift(),r=parseSms(m);if(r.code&&S.tx.some(x=>x.code===r.code)){toast(`Skipped ${r.code}: already recorded`);continue}
-    if(openFromSms(m)){const h=$('#mbody h2');if(h)h.insertAdjacentHTML('afterend',`<p class="small" style="margin:6px 0 0">Message ${Qt-Q.length} of ${Qt} · Close to skip it</p>`);return}}
-  if(Qt){Qt=0;if(!$('#modal').hidden)closeModal();toast('All messages done')}}
+let Q=[],Qt=0,Qcur=null;
+function dropInbox(m){const n=S.inbox.length;S.inbox=S.inbox.filter(x=>x.body!==m);if(S.inbox.length!==n)save()}
+function addUnread(m){if(!S.unread.includes(m)){S.unread.unshift(m);S.unread=S.unread.slice(0,30);save()}}
+function nextQ(){if(Qcur){dropInbox(Qcur);Qcur=null}
+  while(Q.length){const m=Q.shift(),r=parseSms(m);if(r.code&&S.tx.some(x=>x.code===r.code)){dropInbox(m);toast(`Skipped ${r.code}: already recorded`);continue}
+    if(openFromSms(m)){Qcur=m;const h=$('#mbody h2');if(h)h.insertAdjacentHTML('afterend',`<p class="small" style="margin:6px 0 0">Message ${Qt-Q.length} of ${Qt} · Close to skip it</p>`);return}
+    dropInbox(m);addUnread(m)}
+  if(Qt){Qt=0;if(!$('#modal').hidden)closeModal();render();toast('All messages done')}}
+/* automatic recording: the iPhone Shortcut posts messages to a private inbox; Akiba collects them */
+const AUTO_URL=SB.url+'/rest/v1/rpc/akiba_inbox_add';
+function pruneInbox(){S.inbox=S.inbox.filter(x=>{const r=parseSms(x.body);return!(r.code&&S.tx.some(t=>t.code===r.code))})}
+async function fetchInbox(){if(!session||!meta.userId||!navigator.onLine)return;
+  try{const rows=await api('/rest/v1/akiba_inbox?select=id,body,created_at&order=id.asc&limit=200');if(!rows?.length)return;
+    for(const r of rows)if(!S.inbox.some(x=>x.id===r.id))S.inbox.push({id:r.id,body:r.body,at:r.created_at});pruneInbox();save();
+    await api('/rest/v1/akiba_inbox?id=in.('+rows.map(r=>+r.id).join(',')+')',{method:'DELETE',headers:{Prefer:'return=minimal'}});
+    if(!document.body.classList.contains('locked')&&$('#modal').hidden)render()}catch(e){}}
+const missingTable=e=>e.status===404||/akiba_(tokens|inbox)|schema cache|does not exist/i.test(e.message||'');
+async function autoKey(fresh){const token=b64(crypto.getRandomValues(new Uint8Array(24)));
+  try{await api('/rest/v1/akiba_tokens?on_conflict=user_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:{user_id:meta.userId,token}});S.autoToken=token;save();render();autoSteps(fresh)}
+  catch(e){if(missingTable(e))openModal(`<div class="row sp"><h2 style="margin:0">One step first</h2><button class="btn" data-act="close">Close</button></div><p>Automatic recording needs a small addition to your Supabase database. Open Supabase → SQL Editor → New query, paste the file <strong>setup-2-auto-recording.sql</strong> from your GitHub (in the supabase folder) and click Run. Then tap Set up again.</p>`);else toast(nice(e),4000)}}
+function autoSteps(fresh){const c=(label,v)=>`<div class="row sp" style="flex-wrap:nowrap;gap:8px;margin:6px 0"><code style="flex:1;font-size:13px;background:var(--pale);padding:8px;border-radius:8px;word-break:break-all">${esc(v)}</code><button class="btn" data-act="copyval" data-v="${esc(v)}" aria-label="Copy ${esc(label)}">Copy</button></div>`;
+  openModal(`<div class="row sp"><h2 style="margin:0">Set up the Shortcut</h2><button class="btn" data-act="close">Close</button></div>
+${fresh?'<p class="in" style="font-weight:600">Your private key is ready. Now build the automation in the Shortcuts app:</p>':''}
+<ol style="padding-left:20px;line-height:1.6">
+<li>Open <strong>Shortcuts</strong> → <strong>Automation</strong> (bottom) → <strong>+</strong> → <strong>Message</strong>.</li>
+<li>Leave Sender empty. Tap <strong>Message Contains</strong> and type <strong>Confirmed</strong>.</li>
+<li>Choose <strong>Run Immediately</strong>. Turn off <strong>Notify When Run</strong> if you want it silent. Tap <strong>Next</strong>.</li>
+<li>Tap <strong>New Blank Automation</strong> → <strong>Add Action</strong> → search <strong>Get Contents of URL</strong>.</li>
+<li>Tap <strong>URL</strong> and paste this:${c('URL',AUTO_URL)}</li>
+<li>Tap the arrow <strong>▸</strong> to show more. Set <strong>Method</strong> to <strong>POST</strong>.</li>
+<li>Under <strong>Headers</strong>, tap <strong>Add new header</strong>. Key: <strong>apikey</strong>. Value:${c('apikey',SB.key)}</li>
+<li>Set <strong>Request Body</strong> to <strong>JSON</strong>. Tap <strong>Add new field → Text</strong>. Key: <strong>p_token</strong>. Value, your private key:${c('key',S.autoToken)}</li>
+<li>Add one more <strong>Text</strong> field. Key: <strong>p_body</strong>. For the value, tap the field and choose <strong>Shortcut Input</strong> from the bar above the keyboard. If it asks, pick the message’s <strong>Content</strong>.</li>
+<li>Tap <strong>Done</strong>. From now on, each M-Pesa, Pochi or Ziidi message waits on Akiba’s Home screen for you to review.</li></ol>
+<p class="small">Keep your private key to yourself: anyone with it could add messages to your inbox, though they can never read your data. If it leaks, tap “New key” in More.</p>
+<button class="btn pri wide" data-act="autotest">Send a test message</button>`)}
+async function autoTest(){const d=new Date(),dt=`${d.getDate()}/${d.getMonth()+1}/${String(d.getFullYear()).slice(2)}`;
+  const body=`AKIBATEST1 Confirmed. Ksh1.00 sent to AKIBA TEST on ${dt} at ${d.getHours()%12||12}:${String(d.getMinutes()).padStart(2,'0')} ${d.getHours()<12?'AM':'PM'}. This is a test from Akiba, tap Close to skip it.`;
+  try{const r=await fetch(AUTO_URL,{method:'POST',headers:{apikey:SB.key,'Content-Type':'application/json'},body:JSON.stringify({p_token:S.autoToken,p_body:body})});
+    if(!r.ok){const j=await r.json().catch(()=>({}));throw Object.assign(new Error(j.message||('Error '+r.status)),{status:r.status})}
+    closeModal();await fetchInbox();toast('Test arrived. You’ll see it on Home.',3500);go('home')}catch(e){toast(missingTable(e)?'Run setup-2-auto-recording.sql in Supabase first':nice(e),4500)}}
 function smsKind(r){if(r.ziidi)return'ziidi-'+r.ziidi;if(r.pochi)return r.type==='income'?'pochi-in':'pochi-'+r.pochiOut;return r.type==='income'?'in':r.type==='expense'?'out':''}
 function openFromSms(text,ctx={}){const r=parseSms(text);if(!r.amount)return false;const base={paste:true,sms:text,amount:r.amount,date:r.date,code:r.code,fee:r.fee,mpesaBal:r.mpesaBal,time:r.time},k=smsKind(r);
   if(k.startsWith('pochi')&&k!=='pochi-withdraw'&&!S.groups.length){toast('That’s a Pochi message. Create a group under Groups first.',3500);return true}
@@ -892,6 +932,14 @@ document.addEventListener('click',async e=>{
   else if(a==='member')memberModal(b.dataset.gr,id);
   else if(a==='grshare')grShare(id);
   else if(a==='mpesafix'){const c=mpesaCheck();if(c&&await ask(`Change your starting wallet balance by ${fmt(-c.diff)} so Akiba matches M-Pesa? Only do this once you’ve recorded everything up to that message.`,'Make it match')){S.startBal=(+S.startBal||0)-c.diff;save();render();toast('Wallet matched to M-Pesa')}}
+  else if(a==='inbox'){pruneInbox();Q=S.inbox.map(x=>x.body);Qt=Q.length;if(!Qt){save();render();return toast('Nothing new')}nextQ()}
+  else if(a==='autoon')autoKey(true);
+  else if(a==='autosteps')autoSteps(false);
+  else if(a==='autotest')autoTest();
+  else if(a==='autonew'){if(await ask('Make a new private key? The old one stops working, so you’ll need to paste the new key into your Shortcut (the p_token field).','New key'))autoKey(true)}
+  else if(a==='copyval')copy(b.dataset.v,'Copied');
+  else if(a==='copyunread')copy(S.unread.join('\n\n'),'Copied. Paste them to Claude.');
+  else if(a==='clearunread'){S.unread=[];save();render()}
   else if(a==='grremind')groupRemind(id);
   else if(a==='goalremind')goalRemind(id);
   else if(a==='savepnum'){S.pochiNumber=$('#pnum').value.trim();save();toast('Saved')}
@@ -937,7 +985,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#ask').hidde
   if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-act][tabindex]')){e.preventDefault();e.target.click()}});
 window.addEventListener('hashchange',()=>{if(!document.body.classList.contains('locked'))route()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();if(meta.dirty)push()}
-  else if(session&&!document.body.classList.contains('locked')){if(lock.pinHash&&hiddenAt&&Date.now()-hiddenAt>60000)showGate('lock');else syncNow()}});
+  else if(session&&!document.body.classList.contains('locked')){if(lock.pinHash&&hiddenAt&&Date.now()-hiddenAt>60000)showGate('lock');else syncNow().then(fetchInbox)}});
 window.addEventListener('online',()=>{if(session&&meta.userId)meta.dirty?push():syncNow()});
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 boot();

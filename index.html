@@ -113,7 +113,7 @@ body.locked main,body.locked .tabs,body.locked .note{display:none}
 </style>
 </head>
 <body>
-<header class="top"><div class="brand"><h1>Akiba</h1><span>Every shilling has its place</span></div><span id="sync" class="syncpill" hidden></span></header>
+<header class="top"><div class="brand"><h1>Akiba</h1><span>Every shilling has its place</span></div></header>
 <div id="gate" hidden></div>
 <div class="note" id="note" hidden><span>You're looking at sample data.</span><button class="btn" data-act="clearsample">Remove sample data</button></div>
 <main id="app"></main>
@@ -181,7 +181,7 @@ async function freshSession(){if(!session)return null;if((session.expires_at||0)
   try{const j=await api('/auth/v1/token?grant_type=refresh_token',{method:'POST',auth:false,body:{refresh_token:session.refresh_token}});setSession(j);return session}
   catch(e){if(e instanceof TypeError)return session;session=null;saveSession();return null}}
 function syncText(){return({synced:'Everything is synced',saving:'Saving to your account…',pending:'Saving to your account…',offline:'Offline. Changes will sync when you reconnect.',error:'Could not sync: '+syncMsg,conflict:'Waiting for you to choose a version'}[syncSt]||'Not synced yet')+(meta.syncedAt?' · last synced '+new Date(meta.syncedAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')}
-function setSync(st,m=''){syncSt=st;syncMsg=m;const el=$('#sync');if(el){const show=session&&['offline','error','conflict'].includes(st);el.hidden=!show;el.textContent=show?{offline:'Offline',error:'Not synced',conflict:'Check sync'}[st]:''};const l=$('#syncline');if(l)l.textContent=syncText()}
+function setSync(st,m=''){syncSt=st;syncMsg=m;;const l=$('#syncline');if(l)l.textContent=syncText()}
 function markDirty(){if(!meta.userId)return;meta.dirty=true;saveMeta();setSync('pending');clearTimeout(pushT);pushT=setTimeout(()=>push(),1500)}
 const pullRemote=async()=>(await api('/rest/v1/akiba_state?select=data,updated_at&user_id=eq.'+encodeURIComponent(meta.userId)))[0]||null;
 const fail=e=>{setSync(e instanceof TypeError?'offline':'error',nice(e));if(e.code==='signed_out')showGate('signin','Your session ended. Please sign in again.')};
@@ -1136,7 +1136,7 @@ window.addEventListener('hashchange',()=>{if(!document.body.classList.contains('
 document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();if(meta.dirty)push()}
   else if(session&&!document.body.classList.contains('locked')){if(lock.pinHash&&hiddenAt&&Date.now()-hiddenAt>60000)showGate('lock');else syncNow().then(fetchInbox)}});
 window.addEventListener('online',()=>{if(session&&meta.userId)meta.dirty?push():syncNow()});
-if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+if('serviceWorker' in navigator&&location.protocol==='https:'){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});let done=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!done&&$('#modal').hidden){done=true;location.reload()}})}
 boot();
 }
 </script>

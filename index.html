@@ -70,7 +70,7 @@ label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:12px 
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{flex:1;min-height:44px;border:0;background:var(--card);color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
 .seg button.on{background:var(--blue);color:#fff}
-.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
 .tabs button{min-height:60px;border:0;background:none;color:var(--mut);font:600 12px Inter,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer}
 .tabs svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tabs button.on{color:var(--blue)}
@@ -118,6 +118,7 @@ body.locked main,body.locked .tabs,body.locked .note{display:none}
 <button data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
 <button data-tab="money"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>Money</button>
 <button data-tab="goals"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Goals</button>
+<button data-tab="groups"><svg viewBox="0 0 24 24"><path d="M16 20v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1"/><circle cx="9" cy="8" r="3.5"/><path d="M22 20v-1a4 4 0 0 0-3-3.9M16 4.5a3.5 3.5 0 0 1 0 7"/></svg>Groups</button>
 <button data-tab="charts"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Charts</button>
 <button data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
 </nav>
@@ -164,7 +165,7 @@ const wr=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,J
 let session=rd('akiba.session',null),meta=rd('akiba.meta',{}),lock=rd('akiba.lock',{}),syncSt='',syncMsg='',hiddenAt=0,gEmail='',wantNewPin=false,pushT,syncing=false;
 const saveMeta=()=>wr('akiba.meta',meta),saveLock=()=>wr('akiba.lock',lock),saveSession=()=>wr('akiba.session',session);
 const persistLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
-function normalize(d){const f=fresh();d=d&&typeof d==='object'?d:{};return{...f,...d,cats:{expense:d.cats?.expense||f.cats.expense,income:d.cats?.income||f.cats.income},tx:Array.isArray(d.tx)?d.tx:[],goals:Array.isArray(d.goals)?d.goals:[]}}
+function normalize(d){const f=fresh();d=d&&typeof d==='object'?d:{};return migrate({...f,...d,cats:{expense:d.cats?.expense||f.cats.expense,income:d.cats?.income||f.cats.income},tx:Array.isArray(d.tx)?d.tx:[],goals:Array.isArray(d.goals)?d.goals:[]})}
 S=normalize(S);
 const nice=e=>e instanceof TypeError?'No internet connection. Try again when you are online.':({invalid_credentials:'Wrong email or password.',email_not_confirmed:'Confirm your email first. Check your inbox for the link.',user_already_exists:'An account with this email already exists. Sign in instead.',weak_password:'Choose a stronger password, at least 8 characters.',over_email_send_rate_limit:'Too many emails sent. Wait a few minutes and try again.',signed_out:'Please sign in again.'}[e.code]||e.message);
 async function api(path,o={}){const h={apikey:SB.key,'Content-Type':'application/json',...(o.headers||{})};
@@ -267,11 +268,29 @@ async function boot(){
   showGate('lock')}
 
 const isMe=t=>(t.memberId||'me')==='me';
-const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:0;
+const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'?-t.amount:t.amount):0;
+/* Pochi: group money the treasurer holds. Group payments, refunds and expenses move it; transfers move money between M-Pesa and Pochi. */
+const pochiDelta=t=>t.type==='xfer'?(t.dir==='toPochi'?t.amount:-t.amount):t.groupId?(t.type==='save'?t.amount:t.type==='withdraw'||t.type==='gspend'?-t.amount:0):0;
+const openings=()=>(S.groups||[]).reduce((a,g)=>a+(+g.opening||0),0);
+const pochiBal=()=>(+S.pochiStart||0)+openings()+S.tx.reduce((a,t)=>a+pochiDelta(t),0);
+const groupOf=id=>id&&(S.groups||[]).find(g=>g.id===id);
+const normName=x=>String(x||'').toLowerCase().replace(/\s+/g,' ').trim();
+const tcase=x=>normName(x).replace(/(^|[\s'-])\S/g,c=>c.toUpperCase());
+function findMember(list,name){const n=normName(name),f=n.split(' ')[0];if(!n||!list)return null;return list.find(m=>normName(m.name)===n)||list.find(m=>n.includes(normName(m.name)))||list.find(m=>normName(m.name).split(' ')[0]===f)||null}
+function grStat(gr){const tx=S.tx.filter(t=>t.groupId===gr.id),cm=today().slice(0,7);let inn=0,out=0,minn=0,mout=0;const paid={},mpaid={};
+  for(const t of tx){const d=pochiDelta(t),cur=mk(t.date)===cm;if(d>0){inn+=d;if(cur)minn+=d}else{out-=d;if(cur)mout-=d}
+    if(t.memberId&&(t.type==='save'||t.type==='withdraw')){const v=t.type==='save'?t.amount:-t.amount;paid[t.memberId]=(paid[t.memberId]||0)+v;if(cur)mpaid[t.memberId]=(mpaid[t.memberId]||0)+v}}
+  return{tx,bal:(+gr.opening||0)+inn-out,inn,out,minn,mout,paid,mpaid}}
+function syncGoalMembers(gr){if(!gr)return;for(const g of S.goals.filter(x=>x.groupId===gr.id)){const sh=g.shares||{},fixed=gr.members.filter(m=>sh[m.id]!=null).reduce((a,m)=>a+sh[m.id],0),free=gr.members.filter(m=>sh[m.id]==null).length;
+  g.mode='group';g.members=gr.members.map(m=>({id:m.id,name:m.name,share:sh[m.id]??(free?Math.max(0,100-fixed)/free:0)}))}}
+function migrate(d){d.groups=Array.isArray(d.groups)?d.groups:[];d.pochiStart=+d.pochiStart||0;
+  for(const g of d.goals||[])if(g.mode==='group'&&!g.groupId){const gr={id:uid(),name:g.name,members:(g.members||[]).map(m=>({id:m.id,name:m.name})),contrib:0,opening:0,owner:'me',created:Date.now(),sample:g.sample||undefined};
+    d.groups.push(gr);g.groupId=gr.id;g.shares=g.equal===false?Object.fromEntries((g.members||[]).map(m=>[m.id,m.share])):null;for(const t of d.tx||[])if(t.goalId===g.id)t.groupId=gr.id}
+  return d}
 const balance=()=>S.startBal+S.tx.reduce((a,t)=>a+walletDelta(t),0);
 const byDate=(a,b)=>b.date.localeCompare(a.date)||(b.created||0)-(a.created||0);
 const goalOf=id=>S.goals.find(g=>g.id===id);
-const memberName=t=>{const g=goalOf(t.goalId);return g?.members?.find(m=>m.id===t.memberId)?.name||''};
+const memberName=t=>{const g=goalOf(t.goalId),gr=groupOf(t.groupId);return(g?.members?.find(m=>m.id===t.memberId)||gr?.members?.find(m=>m.id===t.memberId))?.name||''};
 function monthStats(k){let inc=0,exp=0,sav=0;for(const t of S.tx){if(mk(t.date)!==k)continue;if(t.type==='income')inc+=t.amount;else if(t.type==='expense')exp+=t.amount;else if(t.type==='save'&&isMe(t))sav+=t.amount;else if(t.type==='withdraw'&&isMe(t))sav-=t.amount}return{inc,exp,sav}}
 function catTotals(k,type){const o={};for(const t of S.tx)if(t.type===type&&mk(t.date)===k)o[t.cat||'Other']=(o[t.cat||'Other']||0)+t.amount;return o}
 
@@ -299,11 +318,11 @@ function checkMs(g){if(!g)return;const p=gstat(g).pct*100;g.ms=g.ms||[];const ms
 /* ---------- views ---------- */
 let V={tab:'home',goal:null},F={m:today().slice(0,7),type:'',cat:'',q:'',sort:'date',dir:-1,cm:''},ros=[];
 function delta(a,b){if(!a&&!b)return'—';const d=a-b;return`${d>=0?'▲':'▼'} ${fmtS(Math.abs(d))} vs last month`}
-function txTitle(t){const g=goalOf(t.goalId);const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
-function txAmt(t){const me=isMe(t);const[s,c]=t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
-function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.cat,isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
+function txTitle(t){if(t.type==='xfer')return t.note||(t.dir==='toPochi'?'Moved to Pochi':'Moved from Pochi to M-Pesa');const g=goalOf(t.goalId);if(!t.note&&t.groupId&&!g){const n=memberName(t)||'member';return t.type==='save'?'Payment from '+n:t.type==='withdraw'?'Refund to '+n:'Group expense'}const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
+function txAmt(t){const me=isMe(t);const[s,c]=t.groupId&&t.type!=='xfer'?[pochiDelta(t)>0?'+':'−','']:t.type==='xfer'?[t.dir==='toPochi'?'−':'+','']:t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
+function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?'Pochi transfer':t.cat,isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
   return`<li data-act="edit" data-id="${t.id}" tabindex="0"><div><div>${esc(txTitle(t))}</div><small>${sub}</small></div>${txAmt(t)}</li>`}
-function goalCard(g){const s=gstat(g);return`<div class="card" data-act="goal" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${g.mode==='group'?'Group · '+g.members.length:'Solo'}</span></div>
+function goalCard(g){const s=gstat(g);return`<div class="card" data-act="goal" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${g.mode==='group'?esc(groupOf(g.groupId)?.name||'Group')+' · '+g.members.length:'Solo'}</span></div>
 <div class="row sp" style="margin:8px 0 6px"><span class="num amt">${fmt(s.collected)} <small>of ${fmtN(g.target)}</small></span><span class="small">${Math.floor(s.pct*100)}%</span></div>
 <div class="bar"><i style="width:${Math.min(100,s.pct*100)}%"></i></div><p class="small" style="margin:8px 0 0">${g.archived?'Archived':status(g,s)}</p></div>`}
 function budgetRow(b,sp){const over=sp>b.budget;return`<div style="margin-bottom:12px"><div class="row sp"><span>${esc(b.name)}</span><span class="amt ${over?'out':''}">${fmtN(sp)} / ${fmtN(b.budget)}</span></div><div class="bar"><i class="${over?'over':''}" style="width:${Math.min(100,sp/b.budget*100)}%"></i></div></div>`}
@@ -315,6 +334,7 @@ function vHome(){
 <div class="grid3"><div><p class="lbl">In · ${mName(cm)}</p><div class="num in">${fmtS(c.inc)}</div><div class="chg">${delta(c.inc,p.inc)}</div></div>
 <div><p class="lbl">Out</p><div class="num out">${fmtS(c.exp)}</div><div class="chg">${delta(c.exp,p.exp)}</div></div>
 <div><p class="lbl">Saved</p><div class="num">${fmtS(c.sav)}</div><div class="chg">${delta(c.sav,p.sav)}</div></div></div>
+${S.groups.length?`<p class="small" style="margin:10px 0 0">Group money in Pochi: <strong>${fmt(pochiBal())}</strong> · <a href="#groups">Groups</a></p>`:''}
 <div class="row" style="margin-top:14px"><button class="btn pri" data-act="tx" data-type="expense">Add expense</button><button class="btn" data-act="tx" data-type="income">Add income</button><button class="btn" data-act="paste">Paste M-Pesa</button></div></section>
 ${!S.tx.length&&!S.goals.length?`<section class="band"><div class="empty"><p style="margin-top:0">Nothing here yet. Record your first income or expense, create a savings goal, or explore with sample data first.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="newgoal">Create a goal</button><button class="btn" data-act="sample">Try sample data</button></div></div></section>`:''}
 <section class="band"><div class="row sp"><h2>Goals</h2><a href="#goals" class="small">See all</a></div>${active.length?active.slice(0,3).map(goalCard).join(''):'<div class="empty">No savings goals yet.<br><button class="btn pri" data-act="newgoal" style="margin-top:10px">Create a goal</button></div>'}</section>
@@ -322,13 +342,13 @@ ${budgets.length?`<section class="band"><h2>Budgets · ${mName(cm)}</h2>${budget
 <section class="band"><div class="row sp"><h2>Recent</h2><a href="#money" class="small">All transactions</a></div>${recent.length?`<ul class="list">${recent.map(txLi).join('')}</ul>`:'<p class="small">Nothing recorded yet.</p>'}</section>`;
 }
 
-const TYPES={income:'Income',expense:'Expense',save:'Saved to goal',withdraw:'Goal withdrawal',gspend:'Goal spending'};
+const TYPES={income:'Income',expense:'Expense',save:'Saved / group payment',withdraw:'Withdrawal / refund',gspend:'Goal or group spending',xfer:'Pochi transfer'};
 function vMoney(){
   const months=[...new Set([today().slice(0,7),...S.tx.map(t=>mk(t.date))])].sort().reverse();
   const cats=[...new Set(S.tx.map(t=>t.cat).filter(Boolean))].sort();
   const q=F.q.toLowerCase();
-  const rows=S.tx.filter(t=>(!F.m||mk(t.date)===F.m)&&(!F.type||t.type===F.type)&&(!F.cat||t.cat===F.cat)&&(!q||[txTitle(t),t.cat,t.code,goalOf(t.goalId)?.name].join(' ').toLowerCase().includes(q)));
-  const key={date:t=>t.date,note:t=>txTitle(t).toLowerCase(),cat:t=>(t.goalId?goalOf(t.goalId)?.name:t.cat||'').toLowerCase(),amount:t=>t.amount}[F.sort];
+  const rows=S.tx.filter(t=>(!F.m||mk(t.date)===F.m)&&(!F.type||t.type===F.type)&&(!F.cat||t.cat===F.cat)&&(!q||[txTitle(t),t.cat,t.code,goalOf(t.goalId)?.name,groupOf(t.groupId)?.name].join(' ').toLowerCase().includes(q)));
+  const key={date:t=>t.date,note:t=>txTitle(t).toLowerCase(),cat:t=>(t.goalId?goalOf(t.goalId)?.name:t.groupId?groupOf(t.groupId)?.name:t.cat||'').toLowerCase(),amount:t=>t.amount}[F.sort];
   rows.sort((a,b)=>{const x=key(a),y=key(b);return(x<y?-1:x>y?1:0)*F.dir||byDate(a,b)});
   const inc=rows.filter(t=>t.type==='income').reduce((a,t)=>a+t.amount,0),exp=rows.filter(t=>t.type==='expense').reduce((a,t)=>a+t.amount,0);
   const th=(k,l,c='')=>`<th class="${c}" data-sort="${k}" aria-sort="${F.sort===k?(F.dir>0?'ascending':'descending'):'none'}">${l}${F.sort===k?(F.dir>0?' ↑':' ↓'):''}</th>`;
@@ -338,7 +358,7 @@ function vMoney(){
 <select id="fc" aria-label="Category"><option value="">All categories</option>${cats.map(c=>`<option ${F.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
 <input id="fq" type="search" placeholder="Search note, code, goal" value="${esc(F.q)}" aria-label="Search"></div>
 <div class="scroll"><table><thead><tr>${th('date','Date')}${th('note','Item')}${th('cat','Category')}${th('amount','KES','r')}</tr></thead>
-<tbody class="click">${rows.map(t=>`<tr data-act="edit" data-id="${t.id}"><td style="white-space:nowrap">${dNice(t.date)}</td><td>${esc(txTitle(t))}${t.code?`<br><small>${esc(t.code)}</small>`:''}</td><td>${esc(t.goalId?goalOf(t.goalId)?.name||'Goal':t.cat)}</td><td class="r">${txAmt(t)}</td></tr>`).join('')}</tbody>
+<tbody class="click">${rows.map(t=>`<tr data-act="edit" data-id="${t.id}"><td style="white-space:nowrap">${dNice(t.date)}</td><td>${esc(txTitle(t))}${t.code?`<br><small>${esc(t.code)}</small>`:''}</td><td>${esc(t.goalId?goalOf(t.goalId)?.name||'Goal':t.groupId?groupOf(t.groupId)?.name||'Group':t.type==='xfer'?'Pochi':t.cat)}</td><td class="r">${txAmt(t)}</td></tr>`).join('')}</tbody>
 <tfoot><tr><td colspan="2">${rows.length} entries</td><td class="r in">In ${fmtN(inc)}</td><td class="r out">Out ${fmtN(exp)}</td></tr><tr><td colspan="3">Net, income minus expenses</td><td class="r ${inc-exp<0?'out':'in'}">${fmtN(inc-exp)}</td></tr></tfoot></table></div>
 ${rows.length?'':'<div class="empty" style="margin-top:12px">No transactions match these filters.</div>'}</section>`;
 }
@@ -352,7 +372,7 @@ function vGoal(id){
   const g=goalOf(id);if(!g)return'<section class="band"><p>That goal no longer exists.</p><a class="btn" href="#goals">Back to goals</a></section>';
   const s=gstat(g),pct=Math.min(1,s.pct),C=2*Math.PI*48,grp=g.mode==='group',stk=streakOf(g);
   const partsSum=(g.parts||[]).reduce((a,p)=>a+p.amount,0);
-  return`<section class="band"><a href="#goals" class="small">← All goals</a>
+  return`<section class="band"><a href="#goals" class="small">← All goals</a>${g.groupId&&groupOf(g.groupId)?` · <a href="#group-${g.groupId}" class="small">${esc(groupOf(g.groupId).name)}</a>`:''}
 <div class="row sp" style="margin:8px 0 4px"><h2 style="margin:0">${esc(g.name)}</h2><span class="chip">${grp?'Group · '+g.members.length+' people':'Solo'}</span></div>
 <p class="small" style="margin:0 0 16px">${dLong(g.start)} → ${dLong(g.deadline)} · saving every ${FL[g.freq]}${g.notes?' · '+esc(g.notes):''}</p>
 <div class="ring"><svg viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="${Math.floor(s.pct*100)} percent saved"><circle cx="60" cy="60" r="48" fill="none" style="stroke:var(--line)" stroke-width="12"/><circle cx="60" cy="60" r="48" fill="none" style="stroke:var(--blue)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C*pct} ${C}" transform="rotate(-90 60 60)"/><text x="60" y="67" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-weight="700" font-size="22" style="fill:var(--ink)">${Math.floor(s.pct*100)}%</text></svg>
@@ -387,6 +407,76 @@ function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sampl
 <p class="small">Last backup: ${S.lastBackup?dLong(S.lastBackup):'never'}</p><div class="row"><button class="btn pri" data-act="backup">Copy backup</button><button class="btn" data-act="restore">Restore</button><button class="btn" data-act="csv">Copy for Excel</button></div></div></section>
 <section class="band"><h2>Data</h2><div class="row">${hasSample?'<button class="btn" data-act="clearsample">Remove sample data</button>':'<button class="btn" data-act="sample">Load sample data</button>'}<button class="btn danger" data-act="reset">Erase everything</button></div></section>`}
 
+function pochiCheck(){const sn=S.pochiSeen;if(!sn)return null;const t=S.tx.find(x=>x.id===sn.txId);if(!t)return null;
+  const before=x=>x.date<t.date||(x.date===t.date&&(x.created||0)<=(t.created||0));
+  const bal=(+S.pochiStart||0)+openings()+S.tx.filter(before).reduce((a,x)=>a+pochiDelta(x),0);
+  return{amount:sn.amount,diff:bal-sn.amount,label:txTitle(t)+', '+dNice(t.date)}}
+function groupCard(g){const s=grStat(g),n=g.members.length;return`<div class="card" data-act="group" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${n} member${n===1?'':'s'}</span></div>
+<div class="row sp" style="margin-top:8px"><span class="num amt">${fmt(s.bal)} <small>held</small></span><span class="small">${fmtN(s.minn)} in this month</span></div>${g.contrib?`<p class="small" style="margin:6px 0 0">${dueLine(g,s)}</p>`:''}</div>`}
+function dueLine(g,s){const due=g.members.filter(m=>(s.mpaid[m.id]||0)<g.contrib).length;return due?`<span class="out">${due} still to pay ${fmt(g.contrib)} this month</span>`:'<span class="in">Everyone has paid this month</span>'}
+function vGroups(){const pb=pochiBal(),gs=S.groups.filter(g=>!g.archived),held=S.groups.reduce((a,g)=>a+grStat(g).bal,0),other=pb-held,c=pochiCheck();
+  return`<section class="band"><p class="lbl">Pochi la Biashara · group money you hold</p><div class="big num ${pb<0?'out':''}">${fmt(pb)}</div>
+${c?`<p class="small" style="margin:8px 0 0">M-Pesa showed ${fmt(c.amount)} after “${esc(c.label)}”. ${Math.abs(c.diff)<1?'<span class="in">Akiba matches.</span>':`<span class="out">Akiba shows ${fmt(Math.abs(c.diff))} ${c.diff>0?'more':'less'}</span>, so a payment may be missing. <button class="lnk" data-act="pochifix">Make Akiba match</button>`}</p>`:''}
+${Math.abs(other)>=1?`<p class="small" style="margin:4px 0 0">${fmt(other)} of it isn’t assigned to a group.</p>`:''}
+<div class="row" style="margin-top:14px"><button class="btn pri" data-act="gpay">Record payment</button><button class="btn" data-act="gpaste">Paste Pochi SMS</button><button class="btn" data-act="xfer">Move money</button></div></section>
+<section class="band"><div class="row sp"><h2>Groups you manage</h2><button class="btn" data-act="newgroup">New group</button></div>${gs.length?gs.map(groupCard).join(''):'<div class="empty">Add a group you’re treasurer for, like a chama, a trip or a committee. You’ll record members’ payments, the group’s spending and its goals.</div>'}</section>
+<section class="band"><h2>Pochi settings</h2><label for="pst" style="margin-top:0">Other money in Pochi that isn’t any group’s (KES)</label><div class="row" style="flex-wrap:nowrap"><input id="pst" inputmode="decimal" value="${S.pochiStart||''}" placeholder="0"><button class="btn" data-act="savepst">Save</button></div><small>Use this so Akiba’s Pochi total matches your M-Pesa Pochi balance.</small></section>`}
+function vGroup(id){const g=groupOf(id);if(!g)return'<section class="band"><p>That group no longer exists.</p><a class="btn" href="#groups">Back to groups</a></section>';
+  const s=grStat(g),goals=S.goals.filter(x=>x.groupId===id);
+  return`<section class="band"><a href="#groups" class="small">← All groups</a>
+<div class="row sp" style="margin:8px 0 4px"><h2 style="margin:0">${esc(g.name)}</h2><span class="chip">${g.members.length} members</span></div>
+<p class="lbl">Money held for this group</p><div class="big num ${s.bal<0?'out':''}">${fmt(s.bal)}</div>
+<div class="grid3"><div><p class="lbl">In · this month</p><div class="num in">${fmtS(s.minn)}</div></div><div><p class="lbl">Out · this month</p><div class="num out">${fmtS(s.mout)}</div></div><div><p class="lbl">All-time in</p><div class="num">${fmtS(s.inn)}</div></div></div>
+<div class="row" style="margin-top:14px"><button class="btn pri" data-act="gtx" data-type="save" data-gr="${id}">Record payment</button><button class="btn" data-act="gtx" data-type="gspend" data-gr="${id}">Record expense</button><button class="btn" data-act="gtx" data-type="withdraw" data-gr="${id}">Refund</button><button class="btn" data-act="grshare" data-id="${id}">Share statement</button></div></section>
+<section class="band"><h2>Members</h2><div class="scroll"><table><thead><tr><th>Member</th><th class="r">This month</th><th class="r">All time</th>${g.contrib?'<th class="r">Status</th>':''}</tr></thead><tbody class="click">${g.members.map(m=>{const mp=s.mpaid[m.id]||0;return`<tr data-act="member" data-gr="${id}" data-id="${m.id}"><td>${esc(m.name)}</td><td class="r">${fmtN(mp)}</td><td class="r">${fmtN(s.paid[m.id]||0)}</td>${g.contrib?`<td class="r ${mp>=g.contrib?'in':'out'}">${mp>=g.contrib?'Paid':'Owes '+fmtN(g.contrib-mp)}</td>`:''}</tr>`}).join('')}</tbody></table></div>
+<p class="small">Tap a member for their statement.${g.contrib?` Monthly contribution: ${fmt(g.contrib)} each.`:''}</p></section>
+<section class="band"><div class="row sp"><h2>Goals</h2><button class="btn" data-act="newgoal" data-gr="${id}">New goal</button></div>${goals.length?goals.map(goalCard).join(''):'<p class="small">No goals yet. Add one for something the group is saving towards, like a trip or an event.</p>'}</section>
+<section class="band"><h2>Activity</h2>${s.tx.length?`<ul class="list">${[...s.tx].sort(byDate).map(txLi).join('')}</ul>`:'<p class="small">Nothing recorded yet.</p>'}
+<div class="row" style="margin-top:16px"><button class="btn" data-act="editgroup" data-id="${id}">Edit group</button><button class="btn danger" data-act="delgroup" data-id="${id}">Delete group</button></div></section>`}
+function showShare(h,txt){openModal(`<div class="row sp"><h2 style="margin:0">${esc(h)}</h2><button class="btn" data-act="close">Close</button></div><label for="shtxt">Message</label><textarea id="shtxt" style="min-height:240px">${esc(txt)}</textarea>
+<div class="row" style="margin-top:12px"><button class="btn pri" data-act="copyshare">Copy</button><a class="btn" id="wa" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">Open WhatsApp</a></div><p class="small">You can edit the message before sending.</p>`);
+  $('#shtxt').oninput=e=>{$('#wa').href='https://wa.me/?text='+encodeURIComponent(e.target.value)}}
+function grShare(id){const g=groupOf(id),s=grStat(g),cm=today().slice(0,7);
+  let t=`*${g.name}*: group statement, ${dLong(today())}\nMoney held: ${fmt(s.bal)}\nThis month: ${fmtN(s.minn)} in, ${fmtN(s.mout)} out\n\nPaid this month:\n`+g.members.map(m=>{const p=s.mpaid[m.id]||0;return`• ${m.name}: ${fmtN(p)}`+(g.contrib?(p>=g.contrib?' (paid)':` (owes ${fmtN(g.contrib-p)})`):'')}).join('\n');
+  const goals=S.goals.filter(x=>x.groupId===id&&!x.archived);if(goals.length)t+='\n\nGoals:\n'+goals.map(x=>{const st=gstat(x);return`• ${x.name}: ${fmtN(st.collected)} of ${fmtN(x.target)} (${Math.floor(st.pct*100)}%)`}).join('\n');
+  const outs=s.tx.filter(x=>x.type!=='save'&&mk(x.date)===cm);if(outs.length)t+='\n\nPaid out this month:\n'+outs.map(x=>`• ${dNice(x.date)}, ${txTitle(x)}: ${fmtN(x.amount)}`).join('\n');
+  showShare('Group statement',t)}
+function memberModal(grid,mid){const g=groupOf(grid),m=g?.members.find(x=>x.id===mid);if(!m)return;const tx=S.tx.filter(t=>t.groupId===grid&&t.memberId===mid).sort(byDate);
+  const tot=tx.reduce((a,t)=>a+(t.type==='save'?t.amount:t.type==='withdraw'?-t.amount:0),0);
+  let t=`*${g.name}*: statement for ${m.name}, ${dLong(today())}\n`+(tx.length?tx.map(x=>`• ${dNice(x.date)}: ${x.type==='withdraw'?'refund −':''}${fmtN(x.amount)}${x.goalId?' for '+(goalOf(x.goalId)?.name||'goal'):''}${x.code?' ('+x.code+')':''}`).join('\n'):'No payments yet.')+`\nTotal paid: ${fmt(tot)}`;
+  const goals=S.goals.filter(x=>x.groupId===grid&&!x.archived);
+  if(goals.length)t+='\n'+goals.map(x=>{const mm=gstat(x).members.find(y=>y.id===mid);return mm?`${x.name}: ${fmtN(mm.paid)} of ${fmtN(mm.owe)}`+(mm.paid>=mm.owe?' (done)':mm.beh>1?` (behind by ${fmtN(mm.beh)})`:''):''}).filter(Boolean).join('\n');
+  showShare(m.name,t)}
+function groupForm(g={}){const isNew=!g.id,others=(g.members||[]).filter(m=>m.id!=='me'),meIn=isNew||(g.members||[]).some(m=>m.id==='me');
+  openModal(`<form id="grf"><div class="row sp"><h2 style="margin:0">${isNew?'New group':'Edit group'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<label for="grn">Group name</label><input id="grn" required value="${esc(g.name||'')}" placeholder="e.g. Campus chama">
+<label for="grm">Members, one per line</label><textarea id="grm" style="min-height:150px" placeholder="Lorence Obafial&#10;Brian Otieno&#10;Aisha">${esc(others.map(m=>m.name).join('\n'))}</textarea>
+<label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink)"><input type="checkbox" id="grme" style="width:22px;min-height:22px" ${meIn?'checked':''}> I’m a member too, not only the treasurer</label>
+<label for="grc">Monthly contribution per member (KES, optional)</label><input id="grc" inputmode="decimal" value="${g.contrib||''}">
+<label for="gro">Money you already hold for this group (KES)</label><input id="gro" inputmode="decimal" value="${g.opening||''}" placeholder="0"><small>Its balance in Pochi from before you started using Akiba.</small>
+<button class="btn pri" style="width:100%;margin-top:16px">${isNew?'Create group':'Save changes'}</button></form>`);
+  $('#grf').onsubmit=e=>{e.preventDefault();const names=[...new Set($('#grm').value.split('\n').map(l=>l.trim()).filter(Boolean))],me=$('#grme').checked;
+    if(!names.length&&!me)return toast('Add at least one member');
+    const members=[...(me?[{id:'me',name:S.name||'Me'}]:[]),...names.map(n=>({id:others.find(o=>normName(o.name)===normName(n))?.id||uid(),name:n}))];
+    const gone=(g.members||[]).filter(o=>!members.some(m=>m.id===o.id)&&S.tx.some(t=>t.groupId===g.id&&t.memberId===o.id));
+    if(gone.length)return toast(`${gone.map(x=>x.name).join(', ')} ${gone.length>1?'have':'has'} payments recorded, so can’t be removed`,4000);
+    const rec={name:$('#grn').value.trim(),members,contrib:parseFloat($('#grc').value.replace(/,/g,''))||0,opening:parseFloat($('#gro').value.replace(/,/g,''))||0,updated:Date.now()};
+    if(isNew){const n={id:uid(),owner:S.owner,created:Date.now(),...rec};S.groups.push(n);save();closeModal();go('group-'+n.id);toast('Group created')}
+    else{Object.assign(g,rec);syncGoalMembers(g);save();closeModal();render();toast('Group updated')}}}
+function xferForm(o){const t=o.t||{};let d=t.dir||o.dir||'toPochi';
+  openModal(`<form id="xf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit transfer':'Move money'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
+<div class="seg" id="xseg" style="margin-top:12px"><button type="button" data-d="toPochi" class="${d==='toPochi'?'on':''}">M-Pesa → Pochi</button><button type="button" data-d="toPersonal" class="${d==='toPersonal'?'on':''}">Pochi → M-Pesa</button></div>
+<p class="small">Money moving between your own two wallets. It isn’t counted as income or spending.</p>
+<label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??'')}" autocomplete="off">
+<div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||'')}" placeholder="Optional"></div></div>
+<label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="Optional">
+<div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
+  $('#xseg').onclick=e=>{const b=e.target.closest('button');if(!b)return;d=b.dataset.d;$('#xseg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};
+  $('#xf').onsubmit=e=>{e.preventDefault();const amount=parseFloat($('#fa').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
+    const rec={id:t.id||uid(),type:'xfer',dir:d,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code:$('#fcode').value.trim().toUpperCase(),cat:'',owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
+    const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);save();closeModal();render();toast('Saved')};
+  setTimeout(()=>$('#fa')?.focus(),60)}
+
 /* ---------- charts ---------- */
 const CH={
 bars(s){const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;const d=lastMonths(6).map(k=>({k,...monthStats(k)}));const max=Math.max(1,...d.flatMap(x=>[x.inc,x.exp,x.sav]));
@@ -410,13 +500,14 @@ line(s){const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;const ms=lastMon
 function render(){
   ros.forEach(r=>r.disconnect());ros=[];
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===V.tab));
-  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):{home:vHome,money:vMoney,goals:vGoals,charts:vCharts,more:vMore}[V.tab]();
+  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore}[V.tab]();
   m.querySelectorAll('.fig[data-c]').forEach(f=>{const s=f.querySelector('svg'),fn=CH[f.dataset.c],a=f.dataset.a;const ro=new ResizeObserver(()=>fn(s,a));ro.observe(s);ros.push(ro)});
   bindView();
   $('#note').hidden=!(S.tx.some(t=>t.sample)||S.goals.some(g=>g.sample));
 }
-function route(){const h=location.hash.slice(1);if(h.startsWith('goal-'))V={tab:'goals',goal:h.slice(5)};else V={tab:['home','money','goals','charts','more'].includes(h)?h:'home',goal:null};render();window.scrollTo(0,0)}
-function go(h){if(location.hash==='#'+h)route();else{try{location.hash=h}catch(e){}if(location.hash!=='#'+h){V=h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:{tab:h,goal:null};render()}}}
+const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:{tab:['home','money','goals','groups','charts','more'].includes(h)?h:'home'};
+function route(){V=view(location.hash.slice(1));render();window.scrollTo(0,0)}
+function go(h){if(location.hash==='#'+h)route();else{try{location.hash=h}catch(e){}if(location.hash!=='#'+h){V=view(h);render()}}}
 function bindView(){
   const on=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el[ev]=fn};
   on('fm','onchange',e=>{F.m=e.target.value;render()});on('ft','onchange',e=>{F.type=e.target.value;render()});on('fc','onchange',e=>{F.cat=e.target.value;render()});
@@ -433,51 +524,78 @@ let tt;function toast(m,ms=2200){const t=$('#toast');t.textContent=m;t.hidden=fa
 function ask(msg,yes='Yes, go ahead',no='Cancel',must=false){return new Promise(res=>{$('#askmsg').textContent=msg;$('#askyes').textContent=yes;$('#askno').textContent=no;$('#ask').dataset.must=must?'1':'';$('#ask').hidden=false;const done=v=>{$('#ask').hidden=true;res(v)};$('#askyes').onclick=()=>done(true);$('#askno').onclick=()=>done(false);$('#askno').focus()})}
 async function copy(txt,msg){try{await navigator.clipboard.writeText(txt);toast(msg||'Copied');return true}catch(e){toast('Copy was blocked. Select the text and copy it yourself.',3500);return false}}
 
-function parseSms(x){const r={};let m=x.match(/\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\b/);if(m)r.code=m[0];
+function parseSms(x){const r={};x=String(x).replace(/\s+/g,' ');let m=x.match(/\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\b/);if(m)r.code=m[0];
   m=x.match(/Ksh\s?([\d,]+(?:\.\d{1,2})?)/i);if(m)r.amount=parseFloat(m[1].replace(/,/g,''));
   m=x.match(/on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);if(m)r.date=`${m[3].length===2?'20'+m[3]:m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
-  if(/you have received|received\s+Ksh/i.test(x)){r.type='income';m=x.match(/from\s+(.+?)(?:\s+\d{9,}|\s+on\s|\.)/i);if(m)r.note='From '+m[1].trim()}
-  else if(/sent to|paid to|withdraw|bought/i.test(x)){r.type='expense';m=x.match(/(sent to|paid to)\s+(.+?)(?:\s+\d{9,}|\s+for account|\s+on\s|\.)/i);if(m)r.note=(/paid/i.test(m[1])?'Paid ':'Sent to ')+m[2].trim()}
+  if(/pochi/i.test(x)){r.pochi=true;m=x.match(/Pochi balance is Ksh\s?([\d,]+(?:\.\d{1,2})?)/i);if(m)r.pochiBal=parseFloat(m[1].replace(/,/g,''))}
+  if(/you have received|received\s+Ksh/i.test(x)){r.type='income';m=x.match(/from\s+(.+?)(?:\s+\+?\d{9,}|\s+on\s|\.)/i);if(m){r.name=tcase(m[1].replace(/[\s-]+$/,''));r.note='From '+r.name}}
+  else if(/sent to|paid to|withdraw|bought/i.test(x)){r.type='expense';m=x.match(/(sent to|paid to)\s+(.+?)(?:\s+\+?\d{9,}|\s+for account|\s+on\s|\.)/i);if(m)r.note=(/paid/i.test(m[1])?'Paid ':'Sent to ')+tcase(m[2])}
   return r}
+function memberPick(name){if(!name)return{};const gr=S.groups.find(x=>!x.archived),m=gr&&findMember(gr.members,name);return m?{memberId:m.id}:{newName:name}}
 
 function txForm(o){
-  const t=o.t||{},type=t.type||o.type||'expense',gid=t.goalId||o.goalId,g=gid&&goalOf(gid),gm=['save','withdraw','gspend'].includes(type);
+  const t=o.t||{},type=t.type||o.type||'expense';if(type==='xfer')return xferForm(o);
+  const gid=t.goalId??o.goalId,g=gid?goalOf(gid):null,gm=['save','withdraw','gspend'].includes(type);
+  let grid=t.groupId||o.groupId||g?.groupId;if(gm&&!g&&!grid)grid=S.groups.find(x=>!x.archived)?.id;
+  const gr=groupOf(grid);
+  if(gm&&!g&&!gr){closeModal();toast('Create a group first',3000);return groupForm()}
+  const goals=gr?S.goals.filter(x=>x.groupId===gr.id&&(!x.archived||x.id===gid)):[],mems=gr?gr.members:g?.mode==='group'?g.members:null;
   const cats=type==='income'?S.cats.income:S.cats.expense;
-  const title={expense:'expense',income:'income',save:'contribution',withdraw:'withdrawal',gspend:'goal spending'}[type];
+  const mSel=o.newName?'__new':(t.memberId||o.memberId||(mems?.some(m=>m.id==='me')?'me':mems?.[0]?.id));
+  const title=gr?{save:g?'contribution':'payment',withdraw:'refund',gspend:'group expense'}[type]:{expense:'expense',income:'income',save:'contribution',withdraw:'withdrawal',gspend:'goal spending'}[type];
   openModal(`<form id="txf"><div class="row sp"><h2 style="margin:0">${t.id?'Edit':'Add'} ${title}</h2><button type="button" class="btn" data-act="close">Close</button></div>
-${gm?`<p class="small">${esc(g?.name||'')}${type==='gspend'?' · money spent out of this goal on the activity':type==='withdraw'?' · money taken back out of the goal':''}</p>`:`<div class="seg" id="seg" style="margin-top:12px"><button type="button" data-t="expense" class="${type==='expense'?'on':''}">Expense</button><button type="button" data-t="income" class="${type==='income'?'on':''}">Income</button></div>`}
-<details ${o.paste?'open':''} style="margin-top:12px"><summary class="small">Paste an M-Pesa message to fill this in</summary><textarea id="sms" placeholder="Paste the confirmation SMS here" aria-label="M-Pesa message"></textarea></details>
-<label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??'')}" autocomplete="off">
-${g&&g.mode==='group'&&type!=='gspend'?`<label for="fmb">Member</label><select id="fmb">${g.members.map(m=>`<option value="${m.id}" ${(t.memberId||'me')===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select>`:''}
+${gm?(gr?'<p class="small">Group money, kept in Pochi.</p>':`<p class="small">${esc(g?.name||'')}${type==='gspend'?' · money spent out of this goal on the activity':type==='withdraw'?' · money taken back out of the goal':''}</p>`):`<div class="seg" id="seg" style="margin-top:12px"><button type="button" data-t="expense" class="${type==='expense'?'on':''}">Expense</button><button type="button" data-t="income" class="${type==='income'?'on':''}">Income</button></div>`}
+<details ${o.paste?'open':''} style="margin-top:12px"><summary class="small">Paste an M-Pesa or Pochi message to fill this in</summary><textarea id="sms" placeholder="Paste the confirmation SMS here" aria-label="M-Pesa message">${esc(o.sms||'')}</textarea></details>
+${gr?`<label for="fgr">Group</label><select id="fgr">${S.groups.filter(x=>!x.archived||x.id===gr.id).map(x=>`<option value="${x.id}" ${x.id===gr.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
+<label for="fgo">For</label><select id="fgo"><option value="">General group fund</option>${goals.map(x=>`<option value="${x.id}" ${x.id===gid?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:''}
+<label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??o.amount??'')}" autocomplete="off">
+${mems&&type!=='gspend'?`<label for="fmb">Member</label><select id="fmb">${mems.map(m=>`<option value="${m.id}" ${mSel===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}${gr?`<option value="__new" ${mSel==='__new'?'selected':''}>+ New member…</option>`:''}</select><input id="fnew" aria-label="New member's name" placeholder="New member’s name" value="${esc(o.newName||'')}" style="margin-top:8px" ${mSel==='__new'?'':'hidden'}>`:''}
 ${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select id="fcat">${cats.map(c=>`<option ${t.cat===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}
-<div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||'')}" placeholder="Optional" autocapitalize="characters"></div></div>
+<div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional" autocapitalize="characters"></div></div>
 <label for="fn">Note</label><input id="fn" value="${esc(t.note||'')}" placeholder="${type==='expense'?'e.g. Lunch at campus':'Optional'}">
 <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1">Save</button>${t.id?`<button type="button" class="btn danger" data-act="deltx" data-id="${t.id}">Delete</button>`:''}</div></form>`);
+  let seenBal=o.pochiBal;
   const read=()=>({amount:$('#fa').value,date:$('#fd').value,note:$('#fn').value,code:$('#fcode').value});
-  $('#seg')?.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.dataset.t!==type)txForm({t:{...t,...read(),type:b.dataset.t,cat:undefined}})});
-  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(r.amount)$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.note&&!$('#fn').value)$('#fn').value=r.note;
-    if(r.amount)toast('Filled in from the message');if(!gm&&r.type&&r.type!==type)txForm({t:{...t,...read(),type:r.type,cat:undefined}})};
+  const reopen=(tt,extra={})=>txForm({t:{...t,...read(),...tt},pochiBal:seenBal,...extra});
+  const apply=r=>{if(r.amount)$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.pochiBal!=null)seenBal=r.pochiBal;
+    if(r.name&&$('#fmb')){const m=findMember(mems,r.name);if(m){$('#fmb').value=m.id;$('#fnew').hidden=true}else if(gr){$('#fmb').value='__new';$('#fnew').hidden=false;$('#fnew').value=r.name}}
+    else if(r.note&&!gm&&!$('#fn').value)$('#fn').value=r.note};
+  $('#seg')?.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.dataset.t!==type)reopen({type:b.dataset.t,cat:undefined})});
+  if($('#fgr'))$('#fgr').onchange=e=>reopen({type,groupId:e.target.value,goalId:undefined,memberId:undefined},$('#fmb')?.value==='__new'&&$('#fnew').value?{newName:$('#fnew').value}:{});
+  if($('#fmb'))$('#fmb').onchange=e=>{$('#fnew').hidden=e.target.value!=='__new';if(!$('#fnew').hidden)$('#fnew').focus()};
+  $('#sms').oninput=e=>{const r=parseSms(e.target.value);if(!r.amount)return;
+    if(r.pochi&&!gm){if(!S.groups.length)return toast('That’s a Pochi payment. Create a group first to record it.',3500);
+      return txForm({type:'save',paste:true,sms:e.target.value,amount:r.amount,date:r.date,code:r.code,pochiBal:r.pochiBal,...memberPick(r.name)})}
+    if(!gm&&r.type&&r.type!==type){reopen({type:r.type,cat:undefined},{paste:true,sms:e.target.value});apply(parseSms(e.target.value))}else apply(r);
+    toast('Filled in from the message')};
   $('#txf').onsubmit=async e=>{e.preventDefault();const amount=parseFloat($('#fa').value.replace(/,/g,''));if(!(amount>0))return toast('Enter an amount above 0');
-    const code=$('#fcode').value.trim().toUpperCase(),memberId=$('#fmb')?.value||(gid?'me':undefined);
+    const code=$('#fcode').value.trim().toUpperCase(),gr2=groupOf($('#fgr')?.value||gr?.id),gid2=$('#fgo')?($('#fgo').value||undefined):g?.id,g2=gid2&&goalOf(gid2);
+    let memberId=$('#fmb')?.value||(gm?'me':undefined);
+    if(memberId==='__new'&&!$('#fnew').value.trim())return toast('Type the new member’s name');
     if(code&&S.tx.some(x=>x.code===code&&x.id!==t.id)&&!await ask(`M-Pesa code ${code} is already recorded. Save it again anyway?`,'Save anyway'))return;
-    if(g&&!t.id&&type!=='save'){const s=gstat(g);const room=type==='withdraw'?(g.mode==='group'?(s.members.find(m=>m.id===memberId)?.paid??s.collected):s.collected):s.bal;
-      if(amount>room+.01&&!await ask(`That's more than the ${fmt(Math.max(0,room))} available in this goal. Save anyway?`,'Save anyway'))return}
-    const rec={id:t.id||uid(),type,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:$('#fcat')?.value||'',goalId:gid||undefined,memberId,owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
+    if(gm&&!t.id&&type!=='save'){const st=g2&&gstat(g2),room=g2?(type==='withdraw'?(st.members.find(m=>m.id===memberId)?.paid??st.collected):st.bal):grStat(gr2).bal;
+      if(amount>room+.01&&!await ask(`That’s more than the ${fmt(Math.max(0,room))} available ${g2?'in this goal':'for this group'}. Save anyway?`,'Save anyway'))return}
+    if(memberId==='__new'){memberId=uid();gr2.members.push({id:memberId,name:tcase($('#fnew').value)});syncGoalMembers(gr2)}
+    const rec={id:t.id||uid(),type,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:$('#fcat')?.value||'',goalId:gid2,groupId:gm?(gr2?.id||g2?.groupId):undefined,memberId:type==='gspend'?undefined:memberId,owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
     const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);
-    save();closeModal();render();toast('Saved');if(g&&type==='save')checkMs(g)};
+    if(seenBal!=null&&rec.groupId)S.pochiSeen={amount:seenBal,txId:rec.id};
+    save();closeModal();render();toast('Saved');if(g2&&type==='save')checkMs(g2)};
   if(!o.paste)setTimeout(()=>$('#fa')?.focus(),60);
 }
 
-function goalForm(g={}){
-  const isNew=!g.id;let mode=g.mode||'solo';const others=(g.members||[]).filter(m=>m.id!=='me');
+function goalForm(g={},o={}){
+  const isNew=!g.id;let mode=g.mode||(o.groupId?'group':'solo');const gr0=groupOf(g.groupId||o.groupId)||S.groups.find(x=>!x.archived);
+  const sh=g.shares||{},shLines=gr0&&g.groupId===gr0.id?gr0.members.filter(m=>sh[m.id]!=null).map(m=>m.name+', '+(+(+sh[m.id]).toFixed(2))).join('\n'):'';
+  const groups=S.groups.filter(x=>!x.archived||x.id===g.groupId);
   openModal(`<form id="gf"><div class="row sp"><h2 style="margin:0">${isNew?'New savings goal':'Edit goal'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
 <label for="gn">What are you saving for?</label><input id="gn" required value="${esc(g.name||'')}" placeholder="e.g. Mombasa trip">
 <label for="gt">Target amount (KES)</label><input id="gt" inputmode="decimal" value="${g.target||''}" placeholder="Leave empty to use the breakdown total">
 <div class="half"><div><label for="gs">Start</label><input type="date" id="gs" value="${g.start||today()}"></div><div><label for="gd">Deadline</label><input type="date" id="gd" required value="${g.deadline||addDays(today(),90)}"></div></div>
 <label for="gfq">Save every</label><select id="gfq">${Object.entries(FL).map(([k,l])=>`<option value="${k}" ${(g.freq||'weekly')===k?'selected':''}>${l}</option>`).join('')}</select>
 <label>Who's saving</label><div class="seg" id="gm"><button type="button" data-m="solo" class="${mode==='solo'?'on':''}">Just me</button><button type="button" data-m="group" class="${mode==='group'?'on':''}">A group</button></div>
-<div id="grp" ${mode==='group'?'':'hidden'}><label for="gmem">Other members, one per line</label><textarea id="gmem" placeholder="Brian&#10;Aisha&#10;Kevin, 30">${esc(others.map(m=>m.name+(g.equal===false?', '+(+m.share.toFixed(2)):'')).join('\n'))}</textarea>
-<small>You're included automatically. Everyone splits equally unless you add a % after a name, like “Kevin, 30”.</small>
+<div id="grp" ${mode==='group'?'':'hidden'}>${groups.length?`<label for="ggr">Group</label><select id="ggr">${groups.map(x=>`<option value="${x.id}" ${x.id===gr0?.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
+<label for="gmem">Custom shares, optional</label><textarea id="gmem" placeholder="Kevin, 30">${esc(shLines)}</textarea><small>Everyone in the group splits the target equally. To give someone a different share, write their name and a %, one per line.</small>`
+:`<label for="gmem">Members, one per line</label><textarea id="gmem" placeholder="Brian&#10;Aisha&#10;Kevin"></textarea><small>A group with these members will be created, and you’re included. You can manage it under Groups.</small>`}
 <label for="gfine">Late fine per missed payment (KES, optional)</label><input id="gfine" inputmode="decimal" value="${g.fine||''}"></div>
 <label for="gp">Cost breakdown, one per line (optional)</label><textarea id="gp" placeholder="Bus tickets, 6000&#10;Airbnb, 18000&#10;Food, 10000">${esc((g.parts||[]).map(p=>p.name+', '+p.amount).join('\n'))}</textarea>
 <label for="gno">Notes</label><input id="gno" value="${esc(g.notes||'')}" placeholder="Optional">
@@ -488,15 +606,19 @@ function goalForm(g={}){
     const ps=parts.reduce((a,p)=>a+p.amount,0),target=parseFloat($('#gt').value.replace(/,/g,''))||ps;
     if(!(target>0))return toast('Add a target amount or a cost breakdown');
     const start=$('#gs').value||today(),deadline=$('#gd').value;if(!deadline||deadline<=start)return toast('The deadline must be after the start date');
-    let members=[{id:'me',name:S.name||'Me',share:100}],equal=true;
-    if(mode==='group'){const ls=$('#gmem').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=l.match(/^(.*?)(?:[,\s]+(\d+(?:\.\d+)?)%?)?$/);return{name:m[1].trim()||l,share:m[2]?parseFloat(m[2]):null}});
-      if(!ls.length)return toast('Add at least one other member, or choose “Just me”');
-      const all=[{name:S.name||'Me',share:null,id:'me'},...ls],fixed=all.filter(m=>m.share!==null).reduce((a,m)=>a+m.share,0),free=all.filter(m=>m.share===null).length;
-      if(fixed>100.01||(free===0&&Math.abs(fixed-100)>.01))return toast('Custom shares must add up to 100% or less');
-      equal=fixed===0;members=all.map(m=>({id:m.id||(g.members||[]).find(o=>o.id!=='me'&&o.name.toLowerCase()===m.name.toLowerCase())?.id||uid(),name:m.name,share:m.share??(100-fixed)/free}))}
-    const rec={name:$('#gn').value.trim(),target,start,deadline,freq:$('#gfq').value,mode,members,equal,fine:parseFloat($('#gfine')?.value)||0,parts,notes:$('#gno').value.trim(),updated:Date.now()};
-    if(isNew){const n={id:uid(),owner:S.owner,created:Date.now(),archived:false,ms:[],...rec};S.goals.push(n);save();closeModal();go('goal-'+n.id);toast('Goal created')}
-    else{Object.assign(g,rec);save();closeModal();render();toast('Goal updated')}};
+    let groupId,shares=null,newGroup=null;
+    if(mode==='group'){
+      if(groups.length){const gr=groupOf($('#ggr').value);groupId=gr.id;const lines=$('#gmem').value.split('\n').map(l=>l.trim()).filter(Boolean);
+        if(lines.length){shares={};for(const l of lines){const m=l.match(/^(.*?)[,\s]+(\d+(?:\.\d+)?)%?$/);if(!m)return toast('Write custom shares like “Kevin, 30”');const mem=findMember(gr.members,m[1]);if(!mem)return toast(`${m[1].trim()} isn’t in ${gr.name}`);shares[mem.id]=parseFloat(m[2])}
+          const fixed=Object.values(shares).reduce((a,b)=>a+b,0),free=gr.members.length-Object.keys(shares).length;if(fixed>100.01||(free===0&&Math.abs(fixed-100)>.01))return toast('Custom shares must add up to 100% or less')}}
+      else{const names=$('#gmem').value.split('\n').map(l=>l.trim()).filter(Boolean);if(!names.length)return toast('Add at least one other member, or choose “Just me”');
+        newGroup={id:uid(),name:$('#gn').value.trim(),members:[{id:'me',name:S.name||'Me'},...names.map(n=>({id:uid(),name:n}))],contrib:0,opening:0,owner:S.owner,created:Date.now()};groupId=newGroup.id}}
+    if(newGroup)S.groups.push(newGroup);
+    const rec={name:$('#gn').value.trim(),target,start,deadline,freq:$('#gfq').value,mode,groupId,shares,members:mode==='group'?[]:[{id:'me',name:S.name||'Me',share:100}],equal:!shares,fine:parseFloat($('#gfine')?.value)||0,parts,notes:$('#gno').value.trim(),updated:Date.now()};
+    let goal;if(isNew){goal={id:uid(),owner:S.owner,created:Date.now(),archived:false,ms:[],...rec};S.goals.push(goal)}else{goal=g;Object.assign(g,rec)}
+    for(const t of S.tx)if(t.goalId===goal.id){if(groupId)t.groupId=groupId;else delete t.groupId}
+    if(groupId)syncGoalMembers(groupOf(groupId));
+    save();closeModal();if(isNew)go('goal-'+goal.id);else render();toast(isNew?'Goal created':'Goal updated')};
 }
 
 function shareModal(id){const g=goalOf(id),s=gstat(g);
@@ -516,8 +638,8 @@ function restoreModal(){openModal(`<div class="row sp"><h2 style="margin:0">Rest
 <label for="rf">Or choose a file</label><input type="file" id="rf" accept=".json,.txt,application/json,text/plain"><button class="btn pri" data-act="dorestore" style="width:100%;margin-top:14px">Restore</button>`);
   $('#rf').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#rs').value=r.result;toast('File loaded. Tap Restore.')};r.readAsText(f)}}
 
-function tsv(){const c=v=>String(v??'').replace(/[\t\n\r]+/g,' ');const h=['Date','Type','Category','Item','Amount (KES)','Wallet effect','M-Pesa code','Goal','Member'];
-  return[h,...[...S.tx].sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,TYPES[t.type],t.cat,txTitle(t),t.amount,walletDelta(t),t.code,goalOf(t.goalId)?.name,t.goalId?memberName(t)||'Me':''])].map(r=>r.map(c).join('\t')).join('\n')}
+function tsv(){const c=v=>String(v??'').replace(/[\t\n\r]+/g,' ');const h=['Date','Type','Category','Item','Amount (KES)','M-Pesa wallet effect','Pochi effect','M-Pesa code','Group','Goal','Member'];
+  return[h,...[...S.tx].sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,TYPES[t.type],t.cat,txTitle(t),t.amount,walletDelta(t),pochiDelta(t),t.code,groupOf(t.groupId)?.name,goalOf(t.goalId)?.name,(t.goalId||t.groupId)&&t.memberId?memberName(t)||'Me':''])].map(r=>r.map(c).join('\t')).join('\n')}
 
 function loadSample(){
   const ms=lastMonths(5),td=today(),add=(type,amount,date,cat,note,x={})=>{if(date<=td)S.tx.push({id:uid(),type,amount,date,cat,note,code:'',owner:'me',created:Date.now(),sample:true,...x})};
@@ -534,7 +656,7 @@ function loadSample(){
   const g2={id:uid(),name:'Mombasa trip',target:48000,start:st,deadline:addDays(td,63),freq:'weekly',mode:'group',equal:true,fine:100,members:[{id:ids[0],name:S.name||'Me',share:25},{id:ids[1],name:'Brian',share:25},{id:ids[2],name:'Aisha',share:25},{id:ids[3],name:'Kevin',share:25}],
     parts:[{name:'SGR tickets',amount:12000},{name:'Airbnb, 3 nights',amount:24000},{name:'Food & activities',amount:12000}],notes:'December with the boys and Aisha',archived:false,ms:[],sample:true,created:Date.now()};
   for(let w=0;w<7;w++){const d=addDays(st,w*7+1);add('save',700,d,'','',{goalId:g2.id,memberId:'me'});add('save',700,d,'','',{goalId:g2.id,memberId:ids[1]});if(w%2===0)add('save',1400,d,'','',{goalId:g2.id,memberId:ids[2]});if(w<4)add('save',700,d,'','',{goalId:g2.id,memberId:ids[3]})}
-  S.goals.push(g1,g2);if(!S.cats.expense.some(c=>c.budget)){for(const[n,b]of[['Food',3500],['Transport',1000],['Entertainment',1500]]){const c=S.cats.expense.find(x=>x.name===n);if(c){c.budget=b;c.sampleBudget=true}}}
+  S.goals.push(g1,g2);migrate(S);if(!S.cats.expense.some(c=>c.budget)){for(const[n,b]of[['Food',3500],['Transport',1000],['Entertainment',1500]]){const c=S.cats.expense.find(x=>x.name===n);if(c){c.budget=b;c.sampleBudget=true}}}
   for(const g of S.goals)checkMs2(g);save();render();toast('Sample data loaded')}
 function checkMs2(g){const p=gstat(g).pct*100;g.ms=[25,50,75,100].filter(m=>p>=m)}
 
@@ -547,8 +669,19 @@ document.addEventListener('click',async e=>{
   else if(a==='paste')txForm({type:'expense',paste:true});
   else if(a==='edit'){const t=S.tx.find(x=>x.id===id);if(t)txForm({t})}
   else if(a==='goal')go('goal-'+id);
-  else if(a==='newgoal')goalForm();
-  else if(a==='gtx')txForm({type:b.dataset.type,goalId:id});
+  else if(a==='newgoal')goalForm({},{groupId:b.dataset.gr});
+  else if(a==='gtx')txForm({type:b.dataset.type,goalId:id,groupId:b.dataset.gr});
+  else if(a==='group')go('group-'+id);
+  else if(a==='newgroup')groupForm();
+  else if(a==='editgroup')groupForm(groupOf(id));
+  else if(a==='delgroup'){if(await ask('Delete this group, its goals and all its records? This cannot be undone.','Delete')){const gl=new Set(S.goals.filter(g=>g.groupId===id).map(g=>g.id));S.tx=S.tx.filter(t=>t.groupId!==id&&!gl.has(t.goalId));S.goals=S.goals.filter(g=>!gl.has(g.id));S.groups=S.groups.filter(g=>g.id!==id);save();go('groups');toast('Group deleted')}}
+  else if(a==='gpay')txForm({type:'save'});
+  else if(a==='gpaste')txForm({type:'save',paste:true});
+  else if(a==='xfer')xferForm({});
+  else if(a==='member')memberModal(b.dataset.gr,id);
+  else if(a==='grshare')grShare(id);
+  else if(a==='savepst'){S.pochiStart=parseFloat($('#pst').value.replace(/,/g,''))||0;save();render();toast('Saved')}
+  else if(a==='pochifix'){const c=pochiCheck();if(c&&await ask(`Change “other money in Pochi” by ${fmt(-c.diff)} so Akiba matches M-Pesa? Only do this once you’ve recorded every payment.`,'Make it match')){S.pochiStart=(+S.pochiStart||0)-c.diff;save();render();toast('Pochi balance matched')}}
   else if(a==='editgoal')goalForm(goalOf(id));
   else if(a==='archive'){const g=goalOf(id);g.archived=!g.archived;save();render();toast(g.archived?'Goal archived':'Goal restored')}
   else if(a==='delgoal'){if(await ask('Delete this goal and all of its contributions? This cannot be undone.','Delete')){S.goals=S.goals.filter(g=>g.id!==id);S.tx=S.tx.filter(t=>t.goalId!==id);save();go('goals');toast('Goal deleted')}}
@@ -570,9 +703,9 @@ document.addEventListener('click',async e=>{
   else if(a==='biotoggle'){if(lock.cred){delete lock.cred;saveLock();render();toast('Face ID turned off')}else if(!await bioAvailable())toast('Face ID isn’t available in this browser',3000);else{try{await bioEnroll();render();toast('Face ID is on')}catch(x){toast('Face ID couldn’t be set up',3000)}}}
   else if(a==='signout')signOut();
   else if(a==='sample')loadSample();
-  else if(a==='clearsample'){const gs=new Set(S.goals.filter(g=>g.sample).map(g=>g.id));S.tx=S.tx.filter(t=>!t.sample&&!gs.has(t.goalId));S.goals=S.goals.filter(g=>!g.sample);S.cats.expense.forEach(c=>{if(c.sampleBudget){c.budget=0;delete c.sampleBudget}});save();if(V.goal&&gs.has(V.goal))go('home');else render();toast('Sample data removed')}
+  else if(a==='clearsample'){const gs=new Set(S.goals.filter(g=>g.sample).map(g=>g.id));S.tx=S.tx.filter(t=>!t.sample&&!gs.has(t.goalId));S.goals=S.goals.filter(g=>!g.sample);S.groups=S.groups.filter(g=>!g.sample);S.cats.expense.forEach(c=>{if(c.sampleBudget){c.budget=0;delete c.sampleBudget}});save();if(V.goal&&gs.has(V.goal))go('home');else render();toast('Sample data removed')}
   else if(a==='reset'){if(await ask('Erase all your data, on this phone and in your online account? This cannot be undone. Download a backup first if you might need it.','Erase everything')){S=fresh();save();go('home');toast('All data erased')}}
-  else if(a==='saveprof'){const n=$('#pn').value.trim();S.name=n;S.startBal=parseFloat($('#pb').value.replace(/,/g,''))||0;S.goals.forEach(g=>{const me=g.members?.find(m=>m.id==='me');if(me)me.name=n||'Me'});save();render();toast('Profile saved')}
+  else if(a==='saveprof'){const n=$('#pn').value.trim();S.name=n;S.startBal=parseFloat($('#pb').value.replace(/,/g,''))||0;S.goals.forEach(g=>{const me=g.members?.find(m=>m.id==='me');if(me)me.name=n||'Me'});S.groups.forEach(g=>{const me=g.members.find(m=>m.id==='me');if(me)me.name=n||'Me'});save();render();toast('Profile saved')}
   else if(a==='addcat'){const n=$('#ncat').value.trim(),t=$('#ncatt').value;if(!n)return toast('Type a category name');if(S.cats[t].some(c=>c.name.toLowerCase()===n.toLowerCase()))return toast('That category already exists');S.cats[t].push(t==='expense'?{name:n,budget:0}:{name:n});save();render();toast('Category added')}
   else if(a==='delcat'){const t=b.dataset.t,i=+b.dataset.i;if(S.cats[t].length<=1)return toast('Keep at least one category');if(await ask(`Remove “${S.cats[t][i].name}”? Past entries keep their category.`,'Remove')){S.cats[t].splice(i,1);save();render()}}
 });

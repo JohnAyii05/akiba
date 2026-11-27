@@ -285,7 +285,7 @@ function grStat(gr){const tx=S.tx.filter(t=>t.groupId===gr.id),cm=today().slice(
   for(const t of tx){const d=pochiDelta(t),cur=mk(t.date)===cm;if(d>0){inn+=d;if(cur)minn+=d}else{out-=d;if(cur)mout-=d}
     if(t.memberId&&(t.type==='save'||t.type==='withdraw')){const v=t.type==='save'?t.amount:-t.amount;paid[t.memberId]=(paid[t.memberId]||0)+v;if(cur)mpaid[t.memberId]=(mpaid[t.memberId]||0)+v}}
   return{tx,bal:(+gr.opening||0)+inn-out,inn,out,minn,mout,paid,mpaid}}
-function syncGoalMembers(gr){if(!gr)return;for(const g of S.goals.filter(x=>x.groupId===gr.id)){const sh=g.shares||{},fixed=gr.members.filter(m=>sh[m.id]!=null).reduce((a,m)=>a+sh[m.id],0),free=gr.members.filter(m=>sh[m.id]==null).length;
+function syncGoalMembers(gr){if(!gr)return;for(const g of S.goals.filter(x=>x.groupId===gr.id)){const sh={...(g.shares||{})};if(g.amounts&&g.target>0)for(const[k,v]of Object.entries(g.amounts))if(gr.members.some(m=>m.id===k))sh[k]=v/g.target*100;const fixed=gr.members.filter(m=>sh[m.id]!=null).reduce((a,m)=>a+sh[m.id],0),free=gr.members.filter(m=>sh[m.id]==null).length;
   g.mode='group';g.members=gr.members.map(m=>({id:m.id,name:m.name,share:sh[m.id]??(free?Math.max(0,100-fixed)/free:0)}))}}
 function migrate(d){d.customers=Array.isArray(d.customers)?d.customers:[];d.bizCats=Array.isArray(d.bizCats)&&d.bizCats.length?d.bizCats:['Stock','Transport','Packaging','Rent','Airtime & data','Wages','Other'];d.inbox=Array.isArray(d.inbox)?d.inbox:[];d.unread=Array.isArray(d.unread)?d.unread:[];d.groups=Array.isArray(d.groups)?d.groups:[];d.debts=Array.isArray(d.debts)?d.debts:[];d.recurring=Array.isArray(d.recurring)?d.recurring:[];d.pochiStart=+d.pochiStart||0;d.ziidiStart=+d.ziidiStart||0;
   for(const g of d.goals||[])if(g.mode==='group'&&!g.groupId){const gr={id:uid(),name:g.name,members:(g.members||[]).map(m=>({id:m.id,name:m.name})),contrib:0,opening:0,owner:'me',created:Date.now(),sample:g.sample||undefined};
@@ -945,7 +945,7 @@ ${!t.id&&!gm&&!o.paste?`<label style="display:flex;gap:10px;align-items:center;f
 
 function goalForm(g={},o={}){
   const isNew=!g.id;let mode=g.mode||(o.groupId?'group':'solo');const gr0=groupOf(g.groupId||o.groupId)||S.groups.find(x=>!x.archived);
-  const sh=g.shares||{},shLines=gr0&&g.groupId===gr0.id?gr0.members.filter(m=>sh[m.id]!=null).map(m=>m.name+', '+(+(+sh[m.id]).toFixed(2))).join('\n'):'';
+  const preAmt=id=>{if(!gr0||g.groupId!==gr0.id)return'';if(g.amounts&&g.amounts[id]!=null)return g.amounts[id];if(g.shares&&g.shares[id]!=null&&g.target)return Math.round(g.target*g.shares[id]/100);return''};
   const groups=S.groups.filter(x=>!x.archived||x.id===g.groupId);
   openModal(`<form id="gf"><div class="row sp"><h2 style="margin:0">${isNew?'New savings goal':'Edit goal'}</h2><button type="button" class="btn" data-act="close">Close</button></div>
 <label for="gn">What are you saving for?</label><input id="gn" required value="${esc(g.name||'')}" placeholder="e.g. Mombasa trip">
@@ -954,7 +954,7 @@ function goalForm(g={},o={}){
 <label for="gfq">How do people pay?</label><select id="gfq"><option value="flex" ${g.freq==='flex'?'selected':''}>No fixed schedule: pay any time before the date</option>${Object.entries(FL).map(([k,l])=>`<option value="${k}" ${(g.freq||'weekly')===k?'selected':''}>A fixed amount every ${l}</option>`).join('')}</select>
 <label>Who's saving</label><div class="seg" id="gm"><button type="button" data-m="solo" class="${mode==='solo'?'on':''}">Just me</button><button type="button" data-m="group" class="${mode==='group'?'on':''}">A group</button></div>
 <div id="grp" ${mode==='group'?'':'hidden'}>${groups.length?`<label for="ggr">Group</label><select id="ggr">${groups.map(x=>`<option value="${x.id}" ${x.id===gr0?.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
-<label for="gmem">Custom shares, optional</label><textarea id="gmem" placeholder="Kevin, 30">${esc(shLines)}</textarea><small>Everyone in the group splits the target equally. To give someone a different share, write their name and a %, one per line.</small>`
+<div id="amtWrap" ${g.noShares?'hidden':''}><label style="margin-bottom:0">What each person pays (KES)</label><small>Leave a box empty and that person gets an equal part of whatever is left.</small><div id="amtBox"></div><p class="small" id="amtSum" style="margin:6px 0 0"></p></div>`
 :`<label for="gmem">Members, one per line</label><textarea id="gmem" placeholder="Brian&#10;Aisha&#10;Kevin"></textarea><small>A group with these members will be created, and you’re included. You can manage it under Groups.</small>`}
 <label style="display:flex;gap:10px;align-items:center;font-size:15px;font-weight:500;color:var(--ink);margin-top:14px"><input type="checkbox" id="gns" style="width:22px;min-height:22px" ${g.noShares?'checked':''}> No fixed share: everyone gives any amount</label>
 <div id="fineWrap" ${g.freq==='flex'?'hidden':''}><label for="gfine">Late fine per missed payment (KES, optional)</label><input id="gfine" inputmode="decimal" value="${g.fine||''}"></div></div>
@@ -962,21 +962,31 @@ function goalForm(g={},o={}){
 <label for="gno">Notes</label><input id="gno" value="${esc(g.notes||'')}" placeholder="Optional">
 <button class="btn pri" style="width:100%;margin-top:16px">${isNew?'Create goal':'Save changes'}</button></form>`);
   $('#gfq').onchange=e=>{$('#fineWrap').hidden=e.target.value==='flex'};
+  const amtRows=()=>{const gr=groupOf($('#ggr')?.value);if(!gr||!$('#amtBox'))return;$('#amtBox').innerHTML=gr.members.map(m=>`<div class="row sp" style="flex-wrap:nowrap;margin-top:8px"><label for="am_${m.id}" style="margin:0;font-size:15px;font-weight:500;color:var(--ink);flex:1">${esc(m.name)}</label><input id="am_${m.id}" data-mid="${m.id}" inputmode="decimal" style="width:130px;text-align:right" value="${preAmt(m.id)}"></div>`).join('');amtCalc()};
+  const amtCalc=()=>{const ins=[...document.querySelectorAll('#amtBox input')];if(!ins.length)return;const tgt=parseFloat($('#gt').value.replace(/,/g,''))||0,fixed=ins.filter(i=>i.value.trim()).reduce((a,i)=>a+(parseFloat(i.value.replace(/,/g,''))||0),0),blank=ins.filter(i=>!i.value.trim());
+    const each=blank.length&&tgt?Math.max(0,tgt-fixed)/blank.length:0;blank.forEach(i=>i.placeholder=each?fmtN(each):'0');ins.filter(i=>i.value.trim()).forEach(i=>i.placeholder='');
+    $('#amtSum').innerHTML=!fixed?'Everyone pays an equal share.':!tgt?`These add up to ${fmt(fixed)}. Leave the target empty to use this as the target.`:fixed>tgt+.01?`<span class="out">These add up to ${fmt(fixed)}, more than the ${fmt(tgt)} target.</span>`:blank.length?`Fixed amounts: ${fmt(fixed)}. The other ${blank.length} pay about ${fmt(each)} each.`:Math.abs(fixed-tgt)>.01?`<span class="out">These add up to ${fmt(fixed)}, not the ${fmt(tgt)} target.</span>`:'<span class="in">Adds up to the target exactly.</span>'};
+  if($('#ggr'))$('#ggr').onchange=amtRows;$('#gt').addEventListener('input',amtCalc);if($('#amtBox'))$('#amtBox').addEventListener('input',amtCalc);if($('#gns'))$('#gns').onchange=e=>{if($('#amtWrap'))$('#amtWrap').hidden=e.target.checked};amtRows();
   $('#gm').onclick=e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;$('#gm').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));$('#grp').hidden=mode!=='group'};
   $('#gf').onsubmit=e=>{e.preventDefault();
     const parts=$('#gp').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=l.match(/^(.*?)[,\s]+([\d,]+(?:\.\d+)?)$/);return m?{name:m[1].trim(),amount:parseFloat(m[2].replace(/,/g,''))}:{name:l,amount:0}});
-    const ps=parts.reduce((a,p)=>a+p.amount,0),target=parseFloat($('#gt').value.replace(/,/g,''))||ps;
+    const ps=parts.reduce((a,p)=>a+p.amount,0);let target=parseFloat($('#gt').value.replace(/,/g,''))||ps,amounts=null;
+    if(!(target>0)&&mode==='group'&&[...document.querySelectorAll('#amtBox input')].some(x=>x.value.trim()))target=[...document.querySelectorAll('#amtBox input')].reduce((a,x)=>a+(parseFloat(x.value.replace(/,/g,''))||0),0);
     if(!(target>0))return toast('Add a target amount or a cost breakdown');
     const start=$('#gs').value||today(),deadline=$('#gd').value;if(!deadline||deadline<=start)return toast('The deadline must be after the start date');
     let groupId,shares=null,newGroup=null;
     if(mode==='group'){
-      if(groups.length){const gr=groupOf($('#ggr').value);groupId=gr.id;const lines=$('#gmem').value.split('\n').map(l=>l.trim()).filter(Boolean);
-        if(lines.length){shares={};for(const l of lines){const m=l.match(/^(.*?)[,\s]+(\d+(?:\.\d+)?)%?$/);if(!m)return toast('Write custom shares like “Kevin, 30”');const mem=findMember(gr.members,m[1]);if(!mem)return toast(`${m[1].trim()} isn’t in ${gr.name}`);shares[mem.id]=parseFloat(m[2])}
-          const fixed=Object.values(shares).reduce((a,b)=>a+b,0),free=gr.members.length-Object.keys(shares).length;if(fixed>100.01||(free===0&&Math.abs(fixed-100)>.01))return toast('Custom shares must add up to 100% or less')}}
+      if(groups.length){const gr=groupOf($('#ggr').value);groupId=gr.id;
+        if(!$('#gns').checked){const ins=[...document.querySelectorAll('#amtBox input')].filter(x=>x.value.trim());
+          if(ins.length){amounts={};for(const x of ins){const v=parseFloat(x.value.replace(/,/g,''));if(isNaN(v)||v<0)return toast('Amounts must be numbers');amounts[x.dataset.mid]=v}
+            const fixed=Object.values(amounts).reduce((a,b)=>a+b,0),all=ins.length===gr.members.length;
+            if(!$('#gt').value.trim()&&!ps){target=fixed}
+            else if(fixed>target+.01)return toast(`The amounts add up to ${fmt(fixed)}, more than the ${fmt(target)} target`,4000);
+            else if(all&&Math.abs(fixed-target)>.01)return toast(`The amounts add up to ${fmt(fixed)}, not the ${fmt(target)} target. Change the target or leave someone empty.`,4500)}}}
       else{const names=$('#gmem').value.split('\n').map(l=>l.trim()).filter(Boolean);if(!names.length)return toast('Add at least one other member, or choose “Just me”');
         newGroup={id:uid(),name:$('#gn').value.trim(),members:[{id:'me',name:S.name||'Me'},...names.map(n=>({id:uid(),name:n}))],contrib:0,opening:0,owner:S.owner,created:Date.now()};groupId=newGroup.id}}
     if(newGroup)S.groups.push(newGroup);
-    const rec={name:$('#gn').value.trim(),target,start,deadline,freq:$('#gfq').value,mode,groupId,shares,members:mode==='group'?[]:[{id:'me',name:S.name||'Me',share:100}],equal:!shares,noShares:mode==='group'&&$('#gns').checked,fine:$('#gfq').value==='flex'?0:parseFloat($('#gfine')?.value)||0,parts,notes:$('#gno').value.trim(),updated:Date.now()};
+    const rec={name:$('#gn').value.trim(),target,start,deadline,freq:$('#gfq').value,mode,groupId,shares:null,amounts,members:mode==='group'?[]:[{id:'me',name:S.name||'Me',share:100}],equal:!amounts,noShares:mode==='group'&&$('#gns').checked,fine:$('#gfq').value==='flex'?0:parseFloat($('#gfine')?.value)||0,parts,notes:$('#gno').value.trim(),updated:Date.now()};
     let goal;if(isNew){goal={id:uid(),owner:S.owner,created:Date.now(),archived:false,ms:[],...rec};S.goals.push(goal)}else{goal=g;Object.assign(g,rec)}
     for(const t of S.tx)if(t.goalId===goal.id){if(groupId)t.groupId=groupId;else delete t.groupId}
     if(groupId)syncGoalMembers(groupOf(groupId));

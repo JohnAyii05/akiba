@@ -1,7 +1,7 @@
 // Akiba offline cache: the app opens with no data bundles after the first visit.
 // Only the app's own files are cached; account and sync requests always go to the network.
-const C='akiba-v12';
-const FILES=['./','index.html','manifest.json','icon-192.png','icon-512.png','icon-180.png'];
+const C='akiba-v11';
+const FILES=['./','index.html','manifest.json','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url);

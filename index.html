@@ -111,7 +111,7 @@ body.locked main,body.locked .tabs,body.locked .note{display:none}
 </style>
 </head>
 <body>
-<header class="top"><h1>Akiba</h1><span>Savings &amp; spending <span id="sync"></span></span></header>
+<header class="top"><h1>Akiba</h1><span>Every shilling has its place <span id="sync"></span></span></header>
 <div id="gate" hidden></div>
 <div class="note" id="note" hidden><span>You're looking at sample data.</span><button class="btn" data-act="clearsample">Remove sample data</button></div>
 <main id="app"></main>
@@ -227,7 +227,7 @@ bio:()=>`<p class="sub">Unlock with Face ID?</p><p>You can always use your PIN i
 lock:()=>`<p class="sub">${wantNewPin?'Enter your current PIN':'Enter your PIN'}</p><form id="gf1"><input id="gp1" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="PIN" required><button class="btn pri wide">${wantNewPin?'Continue':'Unlock'}</button></form>${lock.cred&&!wantNewPin?'<button class="btn wide" data-g="bio" style="margin-top:8px">Unlock with Face ID</button>':''}<div class="glinks"><button class="lnk" data-g="usepw">Forgot PIN? Use your password</button>${wantNewPin?'<button class="lnk" data-g="cancelpin">Cancel</button>':''}</div><p class="small">${esc(meta.email||'')}</p>`,
 sent:()=>`<p class="sub">Check your email</p><p>We sent a link to <strong>${esc(gEmail)}</strong>. Open it on this phone to continue. It can take a minute, and may land in spam.</p><div class="glinks"><button class="lnk" data-g="signin">Back to sign in</button></div>`};
 function showGate(mode,msg='',ok=false){document.body.classList.add('locked');closeModal();const g=$('#gate');g.hidden=false;
-  g.innerHTML=`<div class="gbox"><div class="logo">A</div><h1>Akiba</h1>${GATES[mode]()}<p id="gmsg" class="gmsg${ok?' ok':''}" role="alert">${esc(msg)}</p></div>`;bindGate(mode);
+  g.innerHTML=`<div class="gbox"><div class="logo">A</div><h1>Akiba</h1><p class="small" style="margin:2px 0 14px">Every shilling has its place</p>${GATES[mode]()}<p id="gmsg" class="gmsg${ok?' ok':''}" role="alert">${esc(msg)}</p></div>`;bindGate(mode);
   if(mode==='lock'||mode==='setpin')setTimeout(()=>$('#gp1')?.focus(),80)}
 function unlockApp(){const g=$('#gate');g.hidden=true;g.innerHTML='';document.body.classList.remove('locked');lock.fails=0;saveLock();route();if(navigator.onLine&&session)syncNow().then(fetchInbox).then(runRecurring);else runRecurring()}
 function gmsg(m){const e=$('#gmsg');if(e){e.textContent=m;e.className='gmsg'}}

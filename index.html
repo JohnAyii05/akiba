@@ -271,7 +271,7 @@ async function boot(){
   showGate('lock')}
 
 const isMe=t=>(t.memberId||'me')==='me';
-const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?-t.amount:t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'||t.dir==='toZiidi'?-t.amount:t.amount):t.type==='loan'&&!t.offWallet?(t.flow==='in'?t.amount:-t.amount):t.type==='bpay'&&t.method!=='cash'?t.amount:t.type==='bexp'&&t.method!=='cash'?-t.amount:0;
+const walletDelta=t=>t.type==='income'?t.amount:t.type==='expense'?(t.method==='cash'?0:-t.amount):t.type==='save'&&isMe(t)?-t.amount:t.type==='withdraw'&&isMe(t)?t.amount:t.type==='xfer'?(t.dir==='toPochi'||t.dir==='toZiidi'?-t.amount:t.amount):t.type==='loan'&&!t.offWallet?(t.flow==='in'?t.amount:-t.amount):t.type==='bpay'&&t.method!=='cash'?t.amount:t.type==='bexp'&&t.method!=='cash'?-t.amount:0;
 /* Pochi: group money the treasurer holds. Group payments, refunds and expenses move it; transfers move money between M-Pesa and Pochi. */
 const pochiDelta=t=>t.type==='xfer'?(t.dir==='toPochi'?t.amount:t.dir==='toPersonal'?-t.amount:0):t.groupId?(t.type==='save'?t.amount:t.type==='withdraw'||t.type==='gspend'?-t.amount:0):0;
 /* Ziidi: savings in the Ziidi money market fund. Deposits, withdrawals, goal savings made through Ziidi, and interest. */
@@ -339,7 +339,7 @@ let V={tab:'home',goal:null},F={m:today().slice(0,7),type:'',cat:'',q:'',sort:'d
 function delta(a,b){if(!a&&!b)return'—';const d=a-b;return`${d>=0?'▲':'▼'} ${fmtS(Math.abs(d))} vs last month`}
 function txTitle(t){const cu=t.customerId&&(S.customers||[]).find(c=>c.id===t.customerId);if(t.type==='bsale')return(t.note?t.note+' · ':'Sale · ')+(cu?.name||'customer');if(t.type==='bpay')return'Payment from '+(cu?.name||'customer')+(t.method==='cash'?' (cash)':'');if(t.type==='bexp')return t.note||t.cat||'Business expense';if(t.type==='loan'){const d=(S.debts||[]).find(x=>x.id===t.debtId),n=d?.person||'someone';return t.note||(t.loanKind==='open'?(d?.dir==='owed'?'Lent to '+n:'Borrowed from '+n):(d?.dir==='owed'?n+' repaid you':'Repaid '+n))}if(t.type==='interest')return t.note||'Ziidi interest';if(t.type==='xfer')return t.note||{toPochi:'Moved to Pochi',toPersonal:'Moved from Pochi to M-Pesa',toZiidi:'Saved to Ziidi',fromZiidi:'Taken out of Ziidi'}[t.dir]||'Transfer';const g=goalOf(t.goalId);if(!t.note&&t.groupId&&!g){const n=memberName(t)||'member';return t.type==='save'?'Payment from '+n:t.type==='withdraw'?'Refund to '+n:'Group expense'}const lab={save:'Saved to',withdraw:'Withdrew from',gspend:'Spent from'}[t.type];return t.note||(lab?`${lab} ${g?g.name:'goal'}`:t.cat||'Entry')}
 function txAmt(t){const me=isMe(t);const[s,c]=t.type==='bsale'?['','']:t.type==='bpay'?['+','in']:t.type==='bexp'?['−','out']:t.type==='loan'?[t.offWallet?'':walletDelta(t)>0?'+':'−','']:t.type==='interest'?[t.amount>=0?'+':'','in']:t.groupId&&t.type!=='xfer'?[pochiDelta(t)>0?'+':'−','']:t.type==='xfer'?[walletDelta(t)>0?'+':'−','']:t.type==='income'?['+','in']:t.type==='expense'?['−','out']:t.type==='save'&&me?['−','']:t.type==='withdraw'&&me?['+','']:['',''];return`<span class="amt ${c}">${s}${fmtN(t.amount)}</span>`}
-function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi transfer'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':/^b(sale|pay|exp)$/.test(t.type)?'Business'+(t.type==='bsale'?' · on credit':t.type==='bexp'?' · '+t.cat:''):t.cat,t.via==='ziidi'?'via Ziidi':'',isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
+function txLi(t){const g=goalOf(t.goalId);const sub=[dNice(t.date),t.goalId?(g?.name||''):t.groupId?(groupOf(t.groupId)?.name||''):t.type==='xfer'?(/Ziidi/.test(t.dir)?'Ziidi':'Pochi transfer'):t.type==='interest'?'Ziidi':t.type==='loan'?'Debt':/^b(sale|pay|exp)$/.test(t.type)?'Business'+(t.type==='bsale'?' · on credit':t.type==='bexp'?' · '+t.cat:''):t.cat,t.type==='expense'&&t.method==='cash'?'Cash':'',t.via==='ziidi'?'via Ziidi':'',isMe(t)?'':memberName(t),t.type==='gspend'?t.cat:'',t.code].filter(Boolean).map(esc).join(' · ');
   return`<li data-act="edit" data-id="${t.id}" tabindex="0"><div><div>${esc(txTitle(t))}</div><small>${sub}</small></div>${txAmt(t)}</li>`}
 const freqTxt=g=>g.freq==='flex'?(g.noShares?'any amount, any time':'own pace, no fixed schedule'):'saving every '+FL[g.freq];
 function goalCard(g){const s=gstat(g);return`<div class="card" data-act="goal" data-id="${g.id}" tabindex="0"><div class="row sp"><strong>${esc(g.name)}</strong><span class="chip">${g.mode==='group'?esc(groupOf(g.groupId)?.name||'Group')+' · '+g.members.length:'Solo'}</span></div>
@@ -902,7 +902,7 @@ function txForm(o){
   const t=o.t||{},type=t.type||o.type||'expense';if(type==='bsale')return saleForm(o);if(type==='bpay')return payForm(o);if(type==='bexp')return bexpForm(t);if(type==='interest')return interestForm(t);if(t.via==='ziidi'||(type==='xfer'&&/Ziidi/.test(t.dir||'')))return ziidiForm(o);if(type==='xfer')return xferForm(o);
   const gid=t.goalId??o.goalId,g=gid?goalOf(gid):null,gm=['save','withdraw','gspend'].includes(type);
   let grid=t.groupId||o.groupId||g?.groupId;if(gm&&!g&&!grid)grid=S.groups.find(x=>!x.archived)?.id;
-  const gr=groupOf(grid);
+  const gr=groupOf(grid);let emth=t.method||o.method||'mpesa';
   if(gm&&!g&&!gr){closeModal();toast('Create a group first',3000);return groupForm()}
   const goals=gr?S.goals.filter(x=>x.groupId===gr.id&&(!x.archived||x.id===gid)):[],mems=gr?gr.members:g?.mode==='group'?g.members:null;
   const cats=type==='income'?S.cats.income:S.cats.expense,gc=!t.id&&!t.cat?guessCat(t.note,type):null;
@@ -914,6 +914,7 @@ ${gm?(gr?'<p class="small">Group money, kept in Pochi.</p>':`<p class="small">${
 ${gr?`<label for="fgr">Group</label><select id="fgr">${S.groups.filter(x=>!x.archived||x.id===gr.id).map(x=>`<option value="${x.id}" ${x.id===gr.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
 <label for="fgo">For</label><select id="fgo"><option value="">General group fund</option>${goals.map(x=>`<option value="${x.id}" ${x.id===gid?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:''}
 <label for="fa">Amount (KES)</label><input id="fa" inputmode="decimal" required value="${esc(t.amount??o.amount??'')}" autocomplete="off">
+${type==='expense'&&!gm?`<div class="seg" id="emth" style="margin-top:12px"><button type="button" data-m="mpesa" class="${emth!=='cash'?'on':''}">Paid by M-Pesa</button><button type="button" data-m="cash" class="${emth==='cash'?'on':''}">Paid in cash</button></div>`:''}
 ${mems&&type!=='gspend'?`<label for="fmb">Member</label><select id="fmb">${mems.map(m=>`<option value="${m.id}" ${mSel===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}${gr?`<option value="__new" ${mSel==='__new'?'selected':''}>+ New member…</option>`:''}</select><input id="fnew" aria-label="New member's name" placeholder="New member’s name" value="${esc(o.newName||'')}" style="margin-top:8px" ${mSel==='__new'?'':'hidden'}>`:''}
 ${type==='save'||type==='withdraw'?'':`<label for="fcat">Category</label><select id="fcat">${cats.map(c=>`<option ${(t.cat||gc)===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}
 <div class="half"><div><label for="fd">Date</label><input id="fd" type="date" value="${t.date||o.date||today()}" required></div><div><label for="fcode">M-Pesa code</label><input id="fcode" value="${esc(t.code||o.code||'')}" placeholder="Optional" autocapitalize="characters"></div></div>
@@ -928,6 +929,7 @@ ${!t.id&&!gm&&!o.paste?`<label style="display:flex;gap:10px;align-items:center;f
   const apply=r=>{if(r.amount)$('#fa').value=r.amount;if(r.date)$('#fd').value=r.date;if(r.code)$('#fcode').value=r.code;if(r.pochiBal!=null)seenBal=r.pochiBal;if(r.mpesaBal!=null)sm.mbal=r.mpesaBal;if(r.fee!=null)setFee(sm,r.fee);sm.time=r.time;sm.date0=r.date;
     if(r.name&&$('#fmb')){const m=findMember(mems,r.name);if(m){$('#fmb').value=m.id;$('#fnew').hidden=true}else if(gr){$('#fmb').value='__new';$('#fnew').hidden=false;$('#fnew').value=r.name}}
     else if(r.note&&!gm&&!$('#fn').value){$('#fn').value=r.note;const c=guessCat(r.note,type);if(c&&$('#fcat'))$('#fcat').value=c}};
+  if($('#emth'))segPick('emth',emth,v=>emth=v);
   $('#seg')?.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.dataset.t!==type)reopen({type:b.dataset.t,cat:undefined})});
   if($('#tocust'))$('#tocust').onclick=()=>{const v=read(),nm=payeeKey(v.note),c=nm&&findMember(S.customers,nm);payForm({amount:v.amount,date:v.date,code:v.code,sms:$('#sms').value,paste:!!$('#sms').value,mpesaBal:sm.mbal,time:sm.time,...(c?{customerId:c.id}:nm?{newName:tcase(nm)}:{})})};
   if($('#fgr'))$('#fgr').onchange=e=>reopen({type,groupId:e.target.value,goalId:undefined,memberId:undefined},$('#fmb')?.value==='__new'&&$('#fnew').value?{newName:$('#fnew').value}:{});
@@ -945,9 +947,9 @@ ${!t.id&&!gm&&!o.paste?`<label style="display:flex;gap:10px;align-items:center;f
     if(gm&&!t.id&&type!=='save'){const st=g2&&gstat(g2),room=g2?(type==='withdraw'?(st.members.find(m=>m.id===memberId)?.paid??st.collected):st.bal):grStat(gr2).bal;
       if(amount>room+.01&&!await ask(`That’s more than the ${fmt(Math.max(0,room))} available ${g2?'in this goal':'for this group'}. Save anyway?`,'Save anyway'))return}
     if(memberId==='__new'){memberId=uid();gr2.members.push({id:memberId,name:tcase($('#fnew').value)});syncGoalMembers(gr2)}
-    const rec={id:t.id||uid(),type,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:$('#fcat')?.value||'',goalId:gid2,groupId:gm?(gr2?.id||g2?.groupId):undefined,memberId:type==='gspend'?undefined:memberId,owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
+    const rec={id:t.id||uid(),type,amount,date:$('#fd').value||today(),note:$('#fn').value.trim(),code,cat:$('#fcat')?.value||'',method:type==='expense'&&!gm&&emth==='cash'?'cash':undefined,goalId:gid2,groupId:gm?(gr2?.id||g2?.groupId):undefined,memberId:type==='gspend'?undefined:memberId,owner:S.owner,created:t.created||Date.now(),updated:Date.now()};
     const ex=t.id&&S.tx.find(x=>x.id===t.id);if(ex)Object.assign(ex,rec);else S.tx.push(rec);learnCat(rec);
-    if(!t.id){sm.pbal=seenBal;afterSmsSave(rec,sm)}
+    if(!t.id&&rec.method!=='cash'){sm.pbal=seenBal;afterSmsSave(rec,sm)}
     if($('#frep')?.checked){const r={id:uid(),type,amount,cat:rec.cat,note:rec.note||rec.cat,freq:'monthly',day:+rec.date.slice(8,10),owner:S.owner,created:Date.now()};r.next=advance(rec.date,r);rec.recurId=r.id;S.recurring.push(r)}
     save();closeModal();render();toast($('#frep')?.checked?'Saved. It will repeat monthly.':'Saved');if(type==='expense')setTimeout(()=>budgetNote(rec.cat,ex?0:amount),2300);if(g2&&type==='save')checkMs(g2)};
   if(!o.paste)setTimeout(()=>$('#fa')?.focus(),60);

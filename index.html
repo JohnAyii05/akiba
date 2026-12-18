@@ -17,7 +17,7 @@
    PICTURE: the big wallet figure, live charts, goal progress rings
    COLOUR and TYPE: cobalt strip, white, ink, pale blue panels; green in, red out; Space Grotesk + Inter
    LAYOUT: top strip, stacked panels, bottom tab bar for the thumb */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0f1a,#e7ebfb);--mut:light-dark(#566078,#9aa3bd);--pale:light-dark(#eef2ff,#131a33);--line:light-dark(#d9def0,#252d4c);--blue:light-dark(#1240e0,#6d8cff);--in:light-dark(#0a8754,#3fd08f);--out:light-dark(#cf2e45,#ff7186);--card:light-dark(#fff,#0f1426)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0f1a,#e7ebfb);--mut:light-dark(#566078,#9aa3bd);--pale:light-dark(#eef2ff,#131a33);--line:light-dark(#d9def0,#252d4c);--blue:light-dark(#1240e0,#6d8cff);--in:light-dark(#0a8754,#3fd08f);--out:light-dark(#cf2e45,#ff7186);--card:light-dark(#fff,#0f1426);--warn:light-dark(#a35f00,#ffb547)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(80px + env(safe-area-inset-bottom))}
@@ -51,6 +51,13 @@ h3{font-size:16px;margin:16px 0 8px}
 .bar{height:10px;background:var(--line);border-radius:6px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--blue);border-radius:6px}
 .bar i.over{background:var(--out)}
+.bar i.near{background:var(--warn)}
+.warn{color:var(--warn)}
+.lbar{position:relative}.lbar .pace{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);opacity:.55;border-radius:1px}
+.lim{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--card);margin-bottom:10px}
+.lim.st-over{border-left:4px solid var(--out)}.lim.st-near,.lim.st-ahead{border-left:4px solid var(--warn)}.lim.st-ok{border-left:4px solid var(--in)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;font-weight:600;white-space:nowrap;background:var(--pale)}
+.tag.st-over{color:var(--out)}.tag.st-near,.tag.st-ahead{color:var(--warn)}.tag.st-ok{color:var(--in)}.tag.st-none{color:var(--mut)}
 .card{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--card);margin-bottom:10px;cursor:pointer}
 .chip{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--pale);color:var(--blue);font-weight:600;white-space:nowrap}
 .list{list-style:none;margin:0;padding:0}
@@ -347,6 +354,44 @@ function goalCard(g){const s=gstat(g);return`<div class="card" data-act="goal" d
 <div class="row sp" style="margin:8px 0 6px"><span class="num amt">${fmt(s.collected)} <small>of ${fmtN(g.target)}</small></span><span class="small">${Math.floor(s.pct*100)}%</span></div>
 <div class="bar"><i style="width:${Math.min(100,s.pct*100)}%"></i></div><p class="small" style="margin:8px 0 0">${g.archived?'Archived':status(g,s)}</p></div>`}
 function budgetRow(b,sp){const over=sp>b.budget;return`<div style="margin-bottom:12px"><div class="row sp"><span>${esc(b.name)}</span><span class="amt ${over?'out':''}">${fmtN(sp)} / ${fmtN(b.budget)}</span></div><div class="bar"><i class="${over?'over':''}" style="width:${Math.min(100,sp/b.budget*100)}%"></i></div></div>`}
+function monthPace(k){const now=new Date(),cur=today().slice(0,7),[y,m]=k.split('-').map(Number),dim=new Date(y,m,0).getDate();
+  if(k===cur){const day=now.getDate();return{dim,day,frac:day/dim,left:dim-day,live:true}}return{dim,day:dim,frac:k<cur?1:0,left:k<cur?0:dim,live:false}}
+/* status of one category against its monthly limit: over, near (80%+), ahead (spending faster than the month is passing), ok, or none (no limit) */
+function limitStat(c,sp,pc){const lim=+c.budget||0;if(!(lim>0))return{st:'none',lim:0,sp};
+  const pct=sp/lim,exp=lim*pc.frac,proj=pc.live&&pc.day?sp/pc.frac:sp;
+  let st=sp>lim?'over':pct>=.8?'near':pc.live&&sp>exp&&proj>lim?'ahead':'ok';
+  return{st,lim,sp,pct,exp,proj,left:Math.max(0,lim-sp),over:Math.max(0,sp-lim)}}
+const LTAG={over:'Over',near:'Close to limit',ahead:'Ahead of pace',ok:'On track',none:'No limit'};
+const ltag=(x,pc)=>x.st==='over'?'Over by '+fmtN(x.over):!pc.live&&x.st!=='none'?'Under limit':LTAG[x.st];
+function limitLine(x,pc){if(x.st==='none')return'';
+  if(!pc.live)return x.st==='over'?`<span class="out">${fmt(x.over)} over the limit</span>`:`<span class="in">${fmt(x.left)} under the limit</span>`;
+  if(x.st==='over')return`<span class="out"><strong>${fmt(x.over)} over</strong> with ${pc.left} day${pc.left===1?'':'s'} left.</span>`;
+  const pace=x.proj>x.lim?` At this pace you’ll reach about ${fmt(x.proj)} by month end, ${fmt(x.proj-x.lim)} over.`:` At this pace you’ll end near ${fmt(x.proj)}.`;
+  if(x.st==='near')return`<span class="warn">${Math.round(x.pct*100)}% used, ${fmt(x.left)} left for the next ${pc.left} day${pc.left===1?'':'s'}.</span>`;
+  if(x.st==='ahead')return`<span class="warn">By today you’d be on track at ${fmt(x.exp)}.</span>${pace}`;
+  return`<span class="in">${fmt(x.left)} left.</span> By today you’d be on track at up to ${fmt(x.exp)}.`}
+function limitBar(x,pc){const w=Math.min(100,x.pct*100),cl=x.st==='over'?'over':x.st==='near'||x.st==='ahead'?'near':'';
+  return`<div class="bar lbar" style="overflow:visible;margin:8px 0 6px"><i class="${cl}" style="width:${w}%"></i>${pc.live?`<span class="pace" style="left:calc(${Math.min(100,pc.frac*100)}% - 1px)" title="Where you should be by today"></span>`:''}</div>`}
+function limitCard(c,i,sp,pc){const x=limitStat(c,sp,pc);
+  return`<div class="lim st-${x.st}"><div class="row sp" style="flex-wrap:nowrap"><strong>${esc(c.name)}</strong><span class="tag st-${x.st}">${ltag(x,pc)}</span></div>
+${x.st==='none'?`<p class="small" style="margin:4px 0 8px">Spent ${fmt(sp)}${pc.live?' so far':''}. No limit set.</p>`:`<div class="row sp" style="margin-top:4px"><span class="num amt ${x.st==='over'?'out':''}">${fmt(sp)} <small>of ${fmtN(x.lim)}</small></span><span class="small">${Math.round(x.pct*100)}%</span></div>${limitBar(x,pc)}<p class="small" style="margin:0 0 8px">${limitLine(x,pc)}</p>`}
+<div class="row" style="flex-wrap:nowrap"><label for="lim${i}" style="margin:0;flex:1">Monthly limit (KES)</label><input id="lim${i}" style="width:130px" inputmode="decimal" data-budget="${i}" value="${c.budget||''}" placeholder="No limit" aria-label="Monthly limit for ${esc(c.name)}"></div></div>`}
+function vLimits(){const cur=today().slice(0,7),months=[...new Set([cur,...S.tx.filter(t=>t.type==='expense').map(t=>mk(t.date))])].sort().reverse(),k=F.lm&&months.includes(F.lm)?F.lm:cur;
+  const pc=monthPace(k),sp=catTotals(k,'expense'),cats=S.cats.expense.map((c,i)=>({c,i,sp:sp[c.name]||0,x:limitStat(c,sp[c.name]||0,pc)}));
+  const rank={over:0,near:1,ahead:2,ok:3,none:4},set=cats.filter(o=>o.x.st!=='none');
+  cats.sort((a,b)=>rank[a.x.st]-rank[b.x.st]||(b.x.pct||0)-(a.x.pct||0)||b.sp-a.sp);
+  const tl=set.reduce((a,o)=>a+o.x.lim,0),ts=set.reduce((a,o)=>a+o.sp,0),bad=set.filter(o=>o.x.st==='over').length,warn=set.filter(o=>o.x.st==='near'||o.x.st==='ahead').length;
+  const unl=Object.keys(sp).filter(n=>!S.cats.expense.some(c=>c.name===n));
+  return`<section class="band"><div class="row sp"><h2 style="margin:0">Monthly limits</h2><select id="lm" aria-label="Month" style="width:auto">${months.map(m=>`<option value="${m}" ${m===k?'selected':''}>${mName(m)}</option>`).join('')}</select></div>
+<p class="small" style="margin:6px 0 12px">Set how much you want to spend on each category in a month. Akiba warns you at 80%, when you’re spending faster than the month is passing, and when you go over.${pc.live?` The thin line on each bar is where you’d be by today (day ${pc.day} of ${pc.dim}).`:''}</p>
+${set.length?`<div class="panel"><div class="row sp"><span>${pc.live?'Spent so far in categories with a limit':'Spent in categories with a limit'}</span><span class="num amt ${ts>tl?'out':''}">${fmt(ts)} <small>of ${fmtN(tl)}</small></span></div>
+<p class="small" style="margin:6px 0 0">${bad?`<span class="out">${bad} over</span>`:'<span class="in">None over</span>'}${warn?` · <span class="warn">${warn} need${warn===1?'s':''} watching</span>`:''} · ${set.length-bad-warn} ${pc.live?'on track':'under'}${pc.live?` · ${pc.left} day${pc.left===1?'':'s'} left`:''}</p></div>`:`<div class="empty">No limits yet. Type an amount under any category below to start.</div>`}</section>
+<section class="band" style="padding-top:0">${cats.map(o=>limitCard(o.c,o.i,o.sp,pc)).join('')}
+${unl.length?`<p class="small">Also spent in categories you’ve since removed: ${unl.map(n=>esc(n)+' '+fmtN(sp[n])).join(', ')}.</p>`:''}</section>`}
+function homeLimits(cm){const pc=monthPace(cm),sp=catTotals(cm,'expense'),rank={over:0,near:1,ahead:2,ok:3};
+  const l=S.cats.expense.map(c=>({c,x:limitStat(c,sp[c.name]||0,pc)})).filter(o=>o.x.st!=='none').sort((a,b)=>rank[a.x.st]-rank[b.x.st]||b.x.pct-a.x.pct);
+  if(!l.length)return S.tx.some(t=>t.type==='expense')?`<section class="band"><a class="card" href="#limits" style="display:block;color:inherit;text-decoration:none;margin:0"><div class="row sp"><strong>Monthly limits</strong><span class="small">Set up</span></div><p class="small" style="margin:6px 0 0">Give each category a monthly limit and Akiba will warn you before you overspend.</p></a></section>`:'';
+  return`<section class="band"><div class="row sp"><h2>Monthly limits · ${mName(cm)}</h2><a href="#limits" class="small">See all</a></div>${l.slice(0,5).map(o=>`<div style="margin-bottom:12px"><div class="row sp"><span>${esc(o.c.name)} <span class="tag st-${o.x.st}">${ltag(o.x,pc)}</span></span><span class="amt ${o.x.st==='over'?'out':''}">${fmtN(o.x.sp)} / ${fmtN(o.x.lim)}</span></div>${limitBar(o.x,pc)}</div>`).join('')}${l.length>5?`<p class="small" style="margin:0">${l.length-5} more on the limits page.</p>`:''}</section>`}
 
 function vHome(){
   const[pm,cm]=lastMonths(2),c=monthStats(cm),p=monthStats(pm),bal=balance(),active=S.goals.filter(g=>!g.archived);
@@ -367,7 +412,7 @@ ${(()=>{const o=S.debts.filter(d=>!debtStat(d).done);if(!o.length)return'';const
   return`<section class="band" style="padding-bottom:0"><a class="card" href="#debts" style="display:block;color:inherit;text-decoration:none;margin:0"><div class="row sp"><strong>Debts</strong><span class="small">View</span></div><p class="small" style="margin:6px 0 0">You owe <span class="out">${fmt(owe)}</span> · owed to you <span class="in">${fmt(owed)}</span>${late?` · <span class="out">${late} overdue</span>`:''}</p></a></section>`})()}
 ${!S.tx.length&&!S.goals.length?`<section class="band"><div class="empty"><p style="margin-top:0">Nothing here yet. Record your first income or expense, create a savings goal, or explore with sample data first.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="newgoal">Create a goal</button><button class="btn" data-act="sample">Try sample data</button></div></div></section>`:''}
 <section class="band"><div class="row sp"><h2>Goals</h2><a href="#goals" class="small">See all</a></div>${active.length?active.slice(0,3).map(goalCard).join(''):'<div class="empty">No savings goals yet.<br><button class="btn pri" data-act="newgoal" style="margin-top:10px">Create a goal</button></div>'}</section>
-${budgets.length?`<section class="band"><h2>Budgets · ${mName(cm)}</h2>${budgets.map(b=>budgetRow(b,spent[b.name]||0)).join('')}</section>`:''}
+${homeLimits(cm)}
 <section class="band"><div class="row sp"><h2>Recent</h2><a href="#money" class="small">All transactions</a></div>${recent.length?`<ul class="list">${recent.map(txLi).join('')}</ul>`:'<p class="small">Nothing recorded yet.</p>'}</section>`;
 }
 
@@ -428,7 +473,7 @@ ${tot?`<div class="fig" data-c="donut" data-a="${cm}" style="min-height:220px;ma
 }
 
 function vMore(){const hasSample=S.tx.some(t=>t.sample)||S.goals.some(g=>g.sample);
-  const catRow=(c,i,t)=>`<div class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span style="flex:1">${esc(c.name)}</span>${t==='expense'?`<input style="width:110px" inputmode="decimal" data-budget="${i}" value="${c.budget||''}" placeholder="Budget" aria-label="Monthly budget for ${esc(c.name)}">`:''}<button class="btn" data-act="delcat" data-i="${i}" data-t="${t}" aria-label="Remove ${esc(c.name)}">✕</button></div>`;
+  const catRow=(c,i,t)=>`<div class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span style="flex:1">${esc(c.name)}</span>${t==='expense'?`<input style="width:110px" inputmode="decimal" data-budget="${i}" value="${c.budget||''}" placeholder="Limit" aria-label="Monthly limit for ${esc(c.name)}">`:''}<button class="btn" data-act="delcat" data-i="${i}" data-t="${t}" aria-label="Remove ${esc(c.name)}">✕</button></div>`;
   return`<section class="band"><h2>Account</h2><div class="panel"><p style="margin-top:0">Signed in as <strong>${esc(meta.email||'')}</strong></p><p class="small" id="syncline">${esc(syncText())}</p>
 <div class="row"><button class="btn pri" data-act="syncnow">Sync now</button><button class="btn" data-act="lock">Lock now</button><button class="btn" data-act="changepin">Change PIN</button><button class="btn" data-act="biotoggle">${lock.cred?'Turn off Face ID':'Turn on Face ID'}</button><button class="btn danger" data-act="signout">Sign out</button></div></div></section>
 <section class="band"><h2>Automatic recording</h2><div class="panel">${S.autoToken?`<p style="margin-top:0">Your iPhone Shortcut sends M-Pesa, Pochi and Ziidi messages to Akiba. They wait on Home for you to review.</p><div class="row"><button class="btn pri" data-act="autosteps">Setup steps</button><button class="btn" data-act="autotest">Send a test</button><button class="btn" data-act="autonew">New key</button></div>`:`<p style="margin-top:0">Record M-Pesa messages without copying and pasting. It takes about 5 minutes in the Shortcuts app.</p><button class="btn pri" data-act="autoon">Set up</button>`}</div>
@@ -437,7 +482,7 @@ ${S.unread.length?`<details style="margin-top:12px"><summary class="btn">Message
 ${S.recurring.length?`<ul class="list" style="margin-top:10px">${S.recurring.map(r=>`<li data-act="editrec" data-id="${r.id}" tabindex="0"><div><div>${esc(r.note||r.cat)}</div><small>${esc(r.cat)} · ${recLabel(r)}</small></div><span class="amt ${r.type==='income'?'in':'out'}">${r.type==='income'?'+':'−'}${fmtN(r.amount)}</span></li>`).join('')}</ul>`:'<p class="small">Rent, subscriptions or allowance that come every month can be added automatically.</p>'}</section>
 <section class="band"><h2>Profile</h2><div class="panel"><label for="pn" style="margin-top:0">Your name, used in group summaries</label><input id="pn" value="${esc(S.name)}" placeholder="e.g. John">
 <label for="pb">Starting wallet balance (KES)</label><input id="pb" inputmode="decimal" value="${S.startBal||''}" placeholder="0"><small>What you had before you started tracking here.</small><br><button class="btn pri" data-act="saveprof" style="margin-top:12px">Save profile</button></div></section>
-<section class="band"><h2>Categories and monthly budgets</h2><p class="small" style="margin-top:-6px">Give an expense category a budget to track it on Home. Leave empty for no budget.</p>
+<section class="band"><h2>Categories and monthly limits</h2><p class="small" style="margin-top:-6px">Give an expense category a monthly limit to track it on Home. Leave empty for no limit. <a href="#limits">Open the limits page</a> to see how each one is going.</p>
 <h3>Expenses</h3>${S.cats.expense.map((c,i)=>catRow(c,i,'expense')).join('')}<h3>Income</h3>${S.cats.income.map((c,i)=>catRow(c,i,'income')).join('')}
 <div class="row" style="margin-top:12px"><input id="ncat" placeholder="New category" style="flex:1 1 160px"><select id="ncatt" style="width:auto" aria-label="Category type"><option value="expense">Expense</option><option value="income">Income</option></select><button class="btn" data-act="addcat">Add</button></div></section>
 <section class="band"><h2>Backup</h2><div class="panel"><p style="margin-top:0">Your data is saved on this phone and in your Akiba account, so you can sign in on another phone and carry on. Only you can see it. A backup file is extra insurance if you ever lose access to the account.</p>
@@ -476,11 +521,15 @@ function flexRemind(g){const s=gstat(g),gr=groupOf(g.groupId),when=s.daysLeft>0?
     text:g.noShares?`Hi ${first(m.name)}, we’re saving for ${g.name} on ${dLong(g.deadline)} (${when}). So far we have ${fmt(s.collected)} of ${fmt(g.target)}${m.paid>0?`, and thank you for your ${fmt(m.paid)}`:''}. Any amount you can add helps!${payNote()}`
       :`Hi ${first(m.name)}, a reminder for ${g.name} on ${dLong(g.deadline)} (${when}): your share is ${fmt(m.owe)} and ${fmt(left)} is still to go. Pay any amount whenever you can.${payNote()} Thank you!`}});
   remindModal('Send reminders',items,`*${g.name}*, ${dLong(g.deadline)}\nSaved so far: ${fmt(s.collected)} of ${fmt(g.target)} (${Math.floor(s.pct*100)}%), ${when}.\n`+(g.noShares?`Contributions so far:\n`+[...s.members].sort((a,b)=>b.paid-a.paid).map(m=>`• ${m.name}: ${fmtN(m.paid)}`).join('\n')+`\nAny amount helps!`:`Still to go:\n`+items.map(o=>`• ${o.name}: ${fmtN(o.amount)}`).join('\n'))+`\n${payNote().trim()}`)}
-function budgetNote(cat,added){const b=S.cats.expense.find(c=>c.name===cat);if(!b||!b.budget)return;const sp=catTotals(today().slice(0,7),'expense')[cat]||0,before=sp-added;
-  if(sp>b.budget&&before<=b.budget)toast(`Over budget on ${cat}: ${fmtN(sp)} of ${fmtN(b.budget)}`,4000);
-  else if(sp>=b.budget*.8&&before<b.budget*.8)toast(`${cat} is at ${Math.round(sp/b.budget*100)}% of its budget`,4000)}
-function budgetAlerts(){const cm=today().slice(0,7),sp=catTotals(cm,'expense'),now=new Date(),left=new Date(now.getFullYear(),now.getMonth()+1,0).getDate()-now.getDate();
-  return S.cats.expense.filter(b=>b.budget>0&&(sp[b.name]||0)>=b.budget*.8).map(b=>{const v=sp[b.name]||0;return v>b.budget?`You’re <strong>${fmt(v-b.budget)} over</strong> your ${esc(b.name)} budget.`:`${esc(b.name)} is at <strong>${Math.round(v/b.budget*100)}%</strong> of its budget with ${left} day${left===1?'':'s'} left.`})}
+function budgetNote(cat,added){const b=S.cats.expense.find(c=>c.name===cat);if(!b||!b.budget)return;const cm=today().slice(0,7),pc=monthPace(cm),sp=catTotals(cm,'expense')[cat]||0,before=sp-added,x=limitStat(b,sp,pc),y=limitStat(b,before,pc);
+  if(sp>b.budget&&before<=b.budget)toast(`Over your ${cat} limit by ${fmtN(sp-b.budget)}: ${fmtN(sp)} of ${fmtN(b.budget)}`,4500);
+  else if(sp>b.budget)toast(`${cat} is now ${fmtN(sp-b.budget)} over its limit`,4000);
+  else if(sp>=b.budget*.8&&before<b.budget*.8)toast(`${cat} is at ${Math.round(sp/b.budget*100)}% of its limit, ${fmtN(b.budget-sp)} left`,4500);
+  else if(x.st==='ahead'&&y.st!=='ahead'&&pc.day>=5)toast(`${cat} is ahead of pace: about ${fmtN(x.proj)} by month end, limit ${fmtN(b.budget)}`,4500)}
+function budgetAlerts(){const cm=today().slice(0,7),sp=catTotals(cm,'expense'),pc=monthPace(cm),left=pc.left,dl=`${left} day${left===1?'':'s'} left`;
+  const o=S.cats.expense.map(c=>({c,x:limitStat(c,sp[c.name]||0,pc)})).filter(a=>a.x.st==='over'||a.x.st==='near'||(a.x.st==='ahead'&&pc.day>=5));
+  const rank={over:0,near:1,ahead:2};o.sort((a,b)=>rank[a.x.st]-rank[b.x.st]);
+  return o.map(({c,x})=>x.st==='over'?`You’re <strong>${fmt(x.over)} over</strong> your ${esc(c.name)} limit, with ${dl}.`:x.st==='near'?`${esc(c.name)} is at <strong>${Math.round(x.pct*100)}%</strong> of its limit: ${fmt(x.left)} left for the next ${left} day${left===1?'':'s'}.`:`${esc(c.name)} is ahead of pace: at this rate about <strong>${fmt(x.proj)}</strong> by month end, against a limit of ${fmt(x.lim)}.`).concat(o.length?['<a href="#limits">See all limits</a>']:[])}
 function insightsHtml(){const[pm,cm]=lastMonths(2),c=monthStats(cm),p=monthStats(pm);if(!c.exp&&!p.exp)return'';
   const now=new Date(),day=now.getDate(),dim=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),proj=c.exp/day*dim;
   const cc=catTotals(cm,'expense'),pc=catTotals(pm,'expense');
@@ -783,22 +832,22 @@ line(s){const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;const ms=lastMon
 
 function render(){
   ros.forEach(r=>r.disconnect());ros=[];
-  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===({charts:'money',debts:'home'}[V.tab]||V.tab)));
-  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):V.cust?vCust(V.cust):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore,debts:vDebts,business:vBusiness}[V.tab]();
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===({charts:'money',debts:'home',limits:'home'}[V.tab]||V.tab)));
+  const m=$('#app');m.innerHTML=V.goal?vGoal(V.goal):V.group?vGroup(V.group):V.cust?vCust(V.cust):{home:vHome,money:vMoney,goals:vGoals,groups:vGroups,charts:vCharts,more:vMore,debts:vDebts,business:vBusiness,limits:vLimits}[V.tab]();
   m.querySelectorAll('.fig[data-c]').forEach(f=>{const s=f.querySelector('svg'),fn=CH[f.dataset.c],a=f.dataset.a;const ro=new ResizeObserver(()=>fn(s,a));ro.observe(s);ros.push(ro)});
   bindView();
   $('#note').hidden=!(S.tx.some(t=>t.sample)||S.goals.some(g=>g.sample));
 }
-const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:h.startsWith('cust-')?{tab:'business',cust:h.slice(5)}:{tab:['home','money','goals','groups','charts','more','debts','business'].includes(h)?h:'home'};
+const view=h=>h.startsWith('goal-')?{tab:'goals',goal:h.slice(5)}:h.startsWith('group-')?{tab:'groups',group:h.slice(6)}:h.startsWith('cust-')?{tab:'business',cust:h.slice(5)}:{tab:['home','money','goals','groups','charts','more','debts','business','limits'].includes(h)?h:'home'};
 function route(){V=view(location.hash.slice(1));render();window.scrollTo(0,0)}
 function go(h){if(location.hash==='#'+h)route();else{try{location.hash=h}catch(e){}if(location.hash!=='#'+h){V=view(h);render()}}}
 function bindView(){
   const on=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el[ev]=fn};
   on('fm','onchange',e=>{F.m=e.target.value;render()});on('ft','onchange',e=>{F.type=e.target.value;render()});on('fc','onchange',e=>{F.cat=e.target.value;render()});
   on('fq','oninput',e=>{F.q=e.target.value;render();const q=$('#fq');q.focus();q.setSelectionRange(q.value.length,q.value.length)});
-  on('cm','onchange',e=>{F.cm=e.target.value;render()});
+  on('cm','onchange',e=>{F.cm=e.target.value;render()});on('lm','onchange',e=>{F.lm=e.target.value;render()});
   document.querySelectorAll('th[data-sort]').forEach(th=>th.onclick=()=>{const k=th.dataset.sort;F.dir=F.sort===k?-F.dir:(k==='date'||k==='amount'?-1:1);F.sort=k;render()});
-  document.querySelectorAll('[data-budget]').forEach(i=>i.onchange=()=>{S.cats.expense[+i.dataset.budget].budget=parseFloat(i.value.replace(/,/g,''))||0;save();toast('Budget saved')});
+  document.querySelectorAll('[data-budget]').forEach(i=>i.onchange=()=>{const c=S.cats.expense[+i.dataset.budget],v=Math.max(0,parseFloat(i.value.replace(/,/g,''))||0);c.budget=v;delete c.sampleBudget;save();toast(v?`${c.name} limit set to ${fmt(v)} a month`:`${c.name} limit removed`);if(V.tab==='limits')render()});
 }
 
 /* ---------- modals ---------- */
